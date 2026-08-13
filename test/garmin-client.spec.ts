@@ -52,6 +52,24 @@ describe("Garmin protocol client safe failures", () => {
     expect(String(error)).not.toContain("cloudflare-1015-canary");
   });
 
+  it("distinguishes an SSO POST 403 from rejected credentials without exposing content", async () => {
+    const client = new GarminConnectClient({
+      fetcher: sequence([
+        embedPage.clone(),
+        signinPage.clone(),
+        new Response("cloudflare-challenge-canary", { status: 403 }),
+      ]),
+    });
+    const error = await client
+      .beginLogin("person@example.com", "password-canary", "state")
+      .catch((caught) => caught);
+    expect(error).toMatchObject({
+      code: "authentication_failed",
+      diagnosticCode: "GS-S3-403",
+    });
+    expect(String(error)).not.toContain("cloudflare-challenge-canary");
+  });
+
   it("stops and cancels oversized chunked Garmin protocol responses", async () => {
     const cancel = vi.fn();
     const oversized = new Response(

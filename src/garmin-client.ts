@@ -195,10 +195,12 @@ function classifySignin(html: string): "success" | "mfa" {
   if (
     title.includes("invalid") ||
     title.includes("incorrect") ||
-    body.includes("invalid credentials") ||
-    body.includes("unable to sign in")
+    body.includes("invalid credentials")
   ) {
-    throw new GarminSafeError("authentication_failed");
+    throw new GarminSafeError("authentication_failed", { diagnosticCode: "GS-S3-I" });
+  }
+  if (body.includes("unable to sign in")) {
+    throw new GarminSafeError("authentication_failed", { diagnosticCode: "GS-S3-U" });
   }
   throw new GarminSafeError("malformed_response");
 }
@@ -328,7 +330,9 @@ export class GarminConnectClient {
     });
     if (!resultResponse.ok) {
       if (resultResponse.status === 401 || resultResponse.status === 403) {
-        throw new GarminSafeError("authentication_failed");
+        throw new GarminSafeError("authentication_failed", {
+          diagnosticCode: `GS-S3-${resultResponse.status}`,
+        });
       }
       throw new GarminSafeError("upstream_unavailable");
     }
@@ -463,7 +467,11 @@ export class GarminConnectClient {
     const response = await this.request(url, {
       headers: { authorization, "user-agent": OAUTH_USER_AGENT },
     });
-    if (!response.ok) throw new GarminSafeError("authentication_failed");
+    if (!response.ok) {
+      throw new GarminSafeError("authentication_failed", {
+        diagnosticCode: `GS-S4-${response.status}`,
+      });
+    }
     const value = new URLSearchParams(await boundedText(response));
     const oauthToken = value.get("oauth_token");
     const oauthTokenSecret = value.get("oauth_token_secret");
@@ -499,7 +507,11 @@ export class GarminConnectClient {
       },
       body,
     });
-    if (!response.ok) throw new GarminSafeError("authentication_failed");
+    if (!response.ok) {
+      throw new GarminSafeError("authentication_failed", {
+        diagnosticCode: `GS-S5-${response.status}`,
+      });
+    }
     try {
       return validOAuth2(JSON.parse(await boundedText(response)), this.now());
     } catch (error) {
@@ -512,7 +524,11 @@ export class GarminConnectClient {
     const response = await this.request(PROFILE_URL, {
       headers: { authorization: `Bearer ${oauth2.accessToken}`, accept: "application/json" },
     });
-    if (!response.ok) throw new GarminSafeError("authentication_failed");
+    if (!response.ok) {
+      throw new GarminSafeError("authentication_failed", {
+        diagnosticCode: `GS-S6-${response.status}`,
+      });
+    }
     try {
       const profile = JSON.parse(await boundedText(response)) as unknown;
       if (!profile || typeof profile !== "object") throw new GarminSafeError("malformed_response");

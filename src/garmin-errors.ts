@@ -38,13 +38,20 @@ const SAFE_MESSAGES: Record<GarminErrorCode, string> = {
 export class GarminSafeError extends Error {
   readonly code: GarminErrorCode;
   readonly retryAfterSeconds?: number;
+  readonly diagnosticCode?: string;
 
-  constructor(code: GarminErrorCode, options: { retryAfterSeconds?: number } = {}) {
+  constructor(
+    code: GarminErrorCode,
+    options: { retryAfterSeconds?: number; diagnosticCode?: string } = {},
+  ) {
     super(SAFE_MESSAGES[code]);
     this.name = "GarminSafeError";
     this.code = code;
     if (options.retryAfterSeconds !== undefined) {
       this.retryAfterSeconds = options.retryAfterSeconds;
+    }
+    if (options.diagnosticCode !== undefined) {
+      this.diagnosticCode = options.diagnosticCode;
     }
   }
 }
