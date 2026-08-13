@@ -254,6 +254,8 @@ export class GarminConnectClient {
         const retryAfter = Number(response.headers.get("retry-after") ?? 0);
         throw new GarminSafeError("rate_limited", {
           retryAfterSeconds: Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : 3600,
+          diagnosticCode: `GS-U-${response.status}`,
+          rateLimitSource: "upstream",
         });
       }
       if (response.status >= 500) throw new GarminSafeError("upstream_unavailable");

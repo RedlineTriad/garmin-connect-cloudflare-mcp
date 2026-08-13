@@ -102,6 +102,8 @@ async function requireRateAllowance(kv: KVNamespace, now: number): Promise<void>
   if (state && state.blockedUntil > now) {
     throw new GarminSafeError("rate_limited", {
       retryAfterSeconds: Math.max(1, Math.ceil((state.blockedUntil - now) / 1_000)),
+      diagnosticCode: "GS-L",
+      rateLimitSource: "local",
     });
   }
 }
@@ -250,7 +252,7 @@ async function handleGarminRoutesInternal(
     if (
       safe.code === "authentication_failed" ||
       safe.code === "mfa_failed" ||
-      safe.code === "rate_limited"
+      (safe.code === "rate_limited" && safe.rateLimitSource !== "local")
     ) {
       await recordFailure(env.GARMIN_KV, safe, now);
     }

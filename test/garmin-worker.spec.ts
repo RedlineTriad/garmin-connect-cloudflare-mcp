@@ -403,6 +403,28 @@ describe("owner Garmin linking surface", () => {
     expect(badMfaClient.fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it("does not extend an active local cooldown when a submission is rejected locally", async () => {
+    const now = Date.now();
+    const state = {
+      schema: 1,
+      owner: "owner",
+      failures: 2,
+      windowStartedAt: now - 60_000,
+      blockedUntil: now + 60_000,
+    };
+    await env.GARMIN_KV.put(GARMIN_STORAGE_KEYS.rateLimit, JSON.stringify(state));
+    const session = await ownerSession();
+    const { csrf } = await statusForm(session);
+    const client = new GarminConnectClient({ fetcher: vi.fn() as unknown as typeof fetch });
+
+    const rejected = await submitLink(session, csrf, client);
+
+    expect(rejected.status).toBe(429);
+    expect(await rejected.text()).toContain("Reference GS-L");
+    expect(await env.GARMIN_KV.get(GARMIN_STORAGE_KEYS.rateLimit, "json")).toEqual(state);
+    expect(client.fetcher).not.toHaveBeenCalled();
+  });
+
   it("unlinks all Garmin token, continuation, and rate-limit state", async () => {
     const session = await ownerSession();
     const { csrf } = await statusForm(session);

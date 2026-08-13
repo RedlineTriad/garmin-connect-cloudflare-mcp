@@ -48,7 +48,11 @@ describe("Garmin protocol client safe failures", () => {
     const error = await client
       .beginLogin("person@example.com", "password-canary", "state")
       .catch((caught) => caught);
-    expect(error).toMatchObject({ code: "rate_limited" });
+    expect(error).toMatchObject({
+      code: "rate_limited",
+      diagnosticCode: "GS-U-429",
+      rateLimitSource: "upstream",
+    });
     expect(String(error)).not.toContain("cloudflare-1015-canary");
   });
 

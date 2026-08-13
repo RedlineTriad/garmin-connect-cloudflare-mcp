@@ -39,10 +39,15 @@ export class GarminSafeError extends Error {
   readonly code: GarminErrorCode;
   readonly retryAfterSeconds?: number;
   readonly diagnosticCode?: string;
+  readonly rateLimitSource?: "local" | "upstream";
 
   constructor(
     code: GarminErrorCode,
-    options: { retryAfterSeconds?: number; diagnosticCode?: string } = {},
+    options: {
+      retryAfterSeconds?: number;
+      diagnosticCode?: string;
+      rateLimitSource?: "local" | "upstream";
+    } = {},
   ) {
     super(SAFE_MESSAGES[code]);
     this.name = "GarminSafeError";
@@ -52,6 +57,9 @@ export class GarminSafeError extends Error {
     }
     if (options.diagnosticCode !== undefined) {
       this.diagnosticCode = options.diagnosticCode;
+    }
+    if (options.rateLimitSource !== undefined) {
+      this.rateLimitSource = options.rateLimitSource;
     }
   }
 }
