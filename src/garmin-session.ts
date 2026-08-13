@@ -1,0 +1,62 @@
+import { GarminConnectClient } from "./garmin-client";
+import { GarminSafeError } from "./garmin-errors";
+import { loadGarminTokens, saveGarminTokens, type GarminTokenRecord } from "./garmin-storage";
+
+export interface GarminSessionEnv {
+  GARMIN_KV: KVNamespace;
+  GARMIN_TOKEN_ENCRYPTION_KEY: string;
+}
+
+function ensureEncryptionSecret(env: GarminSessionEnv): void {
+  if (typeof env.GARMIN_TOKEN_ENCRYPTION_KEY !== "string") {
+    throw new GarminSafeError("invalid_configuration");
+  }
+}
+
+export async function loadVerifiedGarminSession(env: GarminSessionEnv): Promise<GarminTokenRecord> {
+  ensureEncryptionSecret(env);
+  const tokens = await loadGarminTokens(env.GARMIN_KV, env.GARMIN_TOKEN_ENCRYPTION_KEY);
+  if (!tokens) throw new GarminSafeError("not_linked");
+  return tokens;
+}
+
+async function refreshAndPersist(
+  env: GarminSessionEnv,
+  client: GarminConnectClient,
+  tokens: GarminTokenRecord,
+): Promise<GarminTokenRecord> {
+  const refreshed = await client.refresh(tokens);
+  await saveGarminTokens(env.GARMIN_KV, env.GARMIN_TOKEN_ENCRYPTION_KEY, refreshed);
+  return refreshed;
+}
+
+function mapApiStatus(response: Response): never {
+  if (response.status === 401 || response.status === 403) {
+    throw new GarminSafeError("authentication_failed");
+  }
+  if (response.status === 429 || response.status === 1015) {
+    throw new GarminSafeError("rate_limited");
+  }
+  if (response.status >= 500) throw new GarminSafeError("upstream_unavailable");
+  throw new GarminSafeError("malformed_response");
+}
+
+export async function garminAuthenticatedGet(
+  env: GarminSessionEnv,
+  path: string,
+  client = new GarminConnectClient(),
+): Promise<Response> {
+  let tokens = await loadVerifiedGarminSession(env);
+  let refreshed = false;
+  if (tokens.oauth2.expiresAt <= Date.now() + 30_000) {
+    tokens = await refreshAndPersist(env, client, tokens);
+    refreshed = true;
+  }
+  let response = await client.authenticatedGet(tokens, path);
+  if (response.status === 401 && !refreshed) {
+    tokens = await refreshAndPersist(env, client, tokens);
+    response = await client.authenticatedGet(tokens, path);
+  }
+  if (!response.ok) mapApiStatus(response);
+  return response;
+}

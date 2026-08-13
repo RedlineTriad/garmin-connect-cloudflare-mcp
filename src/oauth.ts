@@ -5,6 +5,7 @@ import {
 } from "@cloudflare/workers-oauth-provider";
 
 import { handleAuthorize } from "./auth";
+import { handleGarminRoutes } from "./garmin-routes";
 import {
   isSupportedScope,
   OFFLINE_ACCESS_SCOPE,
@@ -14,8 +15,11 @@ import {
 
 export interface AppEnv extends Env {
   OAUTH_KV: KVNamespace;
+  GARMIN_KV: KVNamespace;
+  GARMIN_MFA_COORDINATOR: DurableObjectNamespace;
   OAUTH_PROVIDER: OAuthHelpers;
   OWNER_PASSWORD: string;
+  GARMIN_TOKEN_ENCRYPTION_KEY: string;
 }
 
 function isSafeRedirectUri(value: unknown): boolean {
@@ -134,6 +138,7 @@ export function createAuthorizedWorker(
       if (request.method === "GET" && url.pathname === "/health") {
         return Response.json({ status: "ok" });
       }
+      if (url.pathname === "/garmin") return handleGarminRoutes(request, env);
       if (url.pathname === "/authorize") return handleAuthorize(request, env);
       return Response.json({ error: "Not found" }, { status: 404 });
     },

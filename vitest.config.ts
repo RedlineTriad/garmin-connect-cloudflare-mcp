@@ -6,7 +6,10 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
-        bindings: { OWNER_PASSWORD: "test-owner-password" },
+        bindings: {
+          OWNER_PASSWORD: "test-owner-password",
+          GARMIN_TOKEN_ENCRYPTION_KEY: "v1:ERERERERERERERERERERERERERERERERERERERERERE",
+        },
       },
     }),
   ],

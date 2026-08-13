@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 
 import { createAuthorizedWorker } from "./oauth";
 export type { AppEnv } from "./oauth";
+export { GarminMfaCoordinator } from "./garmin-mfa-coordinator";
 
 const SERVER_NAME = "garmin-cloud-mcp";
 const SERVER_VERSION = "0.1.0";

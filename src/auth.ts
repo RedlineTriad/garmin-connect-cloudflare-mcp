@@ -7,18 +7,18 @@ import {
 
 import { isSupportedScope, mcpResource, REQUIRED_MCP_SCOPE } from "./oauth-policy";
 
-const FORM_LIMIT_BYTES = 8_192;
+export const FORM_LIMIT_BYTES = 8_192;
 const OWNER_USER_ID = "owner";
-const SESSION_COOKIE = "garmin_owner_session";
-const LOGIN_CSRF_COOKIE = "garmin_login_csrf";
-const SESSION_TTL_SECONDS = 8 * 60 * 60;
+export const SESSION_COOKIE = "garmin_owner_session";
+export const LOGIN_CSRF_COOKIE = "garmin_login_csrf";
+export const SESSION_TTL_SECONDS = 8 * 60 * 60;
 
 export interface AuthEnv {
   OAUTH_PROVIDER: OAuthHelpers;
   OWNER_PASSWORD: string;
 }
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -34,7 +34,7 @@ function base64Url(bytes: Uint8Array): string {
     .replace(/=+$/, "");
 }
 
-function randomToken(): string {
+export function randomToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return base64Url(bytes);
@@ -55,12 +55,12 @@ function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
   return difference === 0;
 }
 
-async function timingSafeEqual(left: string, right: string): Promise<boolean> {
+export async function timingSafeEqual(left: string, right: string): Promise<boolean> {
   const [leftDigest, rightDigest] = await Promise.all([digest(left), digest(right)]);
   return equalBytes(leftDigest, rightDigest);
 }
 
-async function sign(value: string, secret: string): Promise<string> {
+export async function sign(value: string, secret: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(secret),
@@ -73,7 +73,7 @@ async function sign(value: string, secret: string): Promise<string> {
   );
 }
 
-function cookies(request: Request): Map<string, string> {
+export function cookies(request: Request): Map<string, string> {
   const result = new Map<string, string>();
   for (const entry of request.headers.get("cookie")?.split(";") ?? []) {
     const separator = entry.indexOf("=");
@@ -84,20 +84,20 @@ function cookies(request: Request): Map<string, string> {
   return result;
 }
 
-function setCookie(name: string, value: string, maxAge: number): string {
-  return `${name}=${value}; Path=/authorize; Max-Age=${maxAge}; Secure; HttpOnly; SameSite=Lax`;
+export function setCookie(name: string, value: string, maxAge: number): string {
+  return `${name}=${value}; Path=/; Max-Age=${maxAge}; Secure; HttpOnly; SameSite=Lax`;
 }
 
-function clearCookie(name: string): string {
+export function clearCookie(name: string): string {
   return setCookie(name, "", 0);
 }
 
-async function createSession(secret: string): Promise<string> {
+export async function createOwnerSession(secret: string): Promise<string> {
   const payload = `${Math.floor(Date.now() / 1_000)}.${randomToken()}`;
   return `${payload}.${await sign(payload, secret)}`;
 }
 
-async function hasValidSession(request: Request, secret: string): Promise<boolean> {
+export async function hasValidOwnerSession(request: Request, secret: string): Promise<boolean> {
   const value = cookies(request).get(SESSION_COOKIE);
   if (!value) return false;
 
@@ -119,7 +119,7 @@ async function hasValidSession(request: Request, secret: string): Promise<boolea
   return timingSafeEqual(signature, await sign(`${issuedAtText}.${nonce}`, secret));
 }
 
-function page(title: string, content: string, status = 200): Response {
+export function securePage(title: string, content: string, status = 200): Response {
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><main><h1>${escapeHtml(title)}</h1>${content}</main></html>`,
     {
@@ -142,15 +142,46 @@ function formAction(request: Request): string {
   return `${url.pathname}${url.search}`;
 }
 
-async function readForm(request: Request): Promise<URLSearchParams | null> {
+export async function readBoundedForm(request: Request): Promise<URLSearchParams | null> {
   if (!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) {
     return null;
   }
 
-  const declaredLength = Number(request.headers.get("content-length") ?? 0);
-  if (declaredLength > FORM_LIMIT_BYTES) return null;
-  const body = await request.arrayBuffer();
-  if (body.byteLength > FORM_LIMIT_BYTES) return null;
+  const declaredLengthText = request.headers.get("content-length");
+  if (declaredLengthText !== null) {
+    const declaredLength = Number(declaredLengthText);
+    if (
+      !Number.isSafeInteger(declaredLength) ||
+      declaredLength < 0 ||
+      declaredLength > FORM_LIMIT_BYTES
+    ) {
+      return null;
+    }
+  }
+  if (!request.body) return new URLSearchParams();
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > FORM_LIMIT_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const body = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   return new URLSearchParams(new TextDecoder().decode(body));
 }
 
@@ -185,7 +216,7 @@ function requestErrorRedirect(
 
 function authorizationError(error: AuthorizationError): Response {
   if (!error.redirectUri)
-    return page("Authorization failed", "<p>The authorization request is invalid.</p>");
+    return securePage("Authorization failed", "<p>The authorization request is invalid.</p>");
   return oauthErrorRedirect(
     error.redirectUri,
     error.code,
@@ -224,13 +255,41 @@ function validateAuthorizationRequest(request: Request, authRequest: AuthRequest
   return null;
 }
 
-async function renderLogin(request: Request, error = false): Promise<Response> {
+export function renderOwnerLoginForm(action: string, lead = "", error = false): Response {
   const csrf = randomToken();
-  const response = page(
+  const response = securePage(
     "Owner sign in",
-    `${error ? "<p>Unable to sign in.</p>" : ""}<form method="post" action="${escapeHtml(formAction(request))}"><input type="hidden" name="action" value="login"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><label>Password <input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button></form>`,
+    `${error ? "<p>Unable to sign in.</p>" : ""}${lead}<form method="post" action="${escapeHtml(action)}"><input type="hidden" name="action" value="owner-login"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="512"></label><button type="submit">Sign in</button></form>`,
   );
   response.headers.append("set-cookie", setCookie(LOGIN_CSRF_COOKIE, csrf, 10 * 60));
+  return response;
+}
+
+export async function ownerLoginIsValid(
+  request: Request,
+  form: URLSearchParams,
+  secret: string,
+): Promise<boolean> {
+  const cookieCsrf = cookies(request).get(LOGIN_CSRF_COOKIE) ?? "";
+  const csrfValid =
+    cookieCsrf.length > 0 && (await timingSafeEqual(cookieCsrf, form.get("csrf") ?? ""));
+  const passwordValid = await timingSafeEqual(form.get("password") ?? "", secret);
+  return csrfValid && passwordValid;
+}
+
+export async function createOwnerLoginRedirect(
+  location: string,
+  secret: string,
+): Promise<Response> {
+  const response = new Response(null, {
+    status: 303,
+    headers: { location, "cache-control": "no-store" },
+  });
+  response.headers.append(
+    "set-cookie",
+    setCookie(SESSION_COOKIE, await createOwnerSession(secret), SESSION_TTL_SECONDS),
+  );
+  response.headers.append("set-cookie", clearCookie(LOGIN_CSRF_COOKIE));
   return response;
 }
 
@@ -241,13 +300,14 @@ async function renderConsent(
   secret: string,
 ): Promise<Response> {
   const client = await helpers.lookupClient(authRequest.clientId);
-  if (!client) return page("Authorization failed", "<p>The authorization request is invalid.</p>");
+  if (!client)
+    return securePage("Authorization failed", "<p>The authorization request is invalid.</p>");
   const session = cookies(request).get(SESSION_COOKIE) ?? "";
   const csrf = await sign(`consent:${session}:${formAction(request)}`, secret);
   const scopeItems = authRequest.scope
     .map((scope) => `<li><code>${escapeHtml(scope)}</code></li>`)
     .join("");
-  return page(
+  return securePage(
     "Authorize access",
     `<p><strong>${escapeHtml(client.clientName ?? "MCP client")}</strong> is requesting access:</p><ul>${scopeItems}</ul><form method="post" action="${escapeHtml(formAction(request))}"><input type="hidden" name="action" value="consent"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button name="decision" value="approve" type="submit">Authorize</button><button name="decision" value="deny" type="submit">Deny</button></form>`,
   );
@@ -255,7 +315,11 @@ async function renderConsent(
 
 export async function handleAuthorize(request: Request, env: AuthEnv): Promise<Response> {
   if (typeof env.OWNER_PASSWORD !== "string" || env.OWNER_PASSWORD.length < 16) {
-    return page("Authorization unavailable", "<p>Owner authentication is not configured.</p>", 503);
+    return securePage(
+      "Authorization unavailable",
+      "<p>Owner authentication is not configured.</p>",
+      503,
+    );
   }
 
   let authRequest: AuthRequest;
@@ -264,7 +328,7 @@ export async function handleAuthorize(request: Request, env: AuthEnv): Promise<R
   } catch (error) {
     if (error instanceof AuthorizationError) return authorizationError(error);
     if (error instanceof CimdFetchError) {
-      return page("Authorization failed", "<p>The client registration is invalid.</p>", 400);
+      return securePage("Authorization failed", "<p>The client registration is invalid.</p>", 400);
     }
     throw error;
   }
@@ -272,44 +336,33 @@ export async function handleAuthorize(request: Request, env: AuthEnv): Promise<R
   const validationError = validateAuthorizationRequest(request, authRequest);
   if (validationError) return validationError;
 
-  const signedIn = await hasValidSession(request, env.OWNER_PASSWORD);
+  const signedIn = await hasValidOwnerSession(request, env.OWNER_PASSWORD);
   if (request.method === "GET") {
     return signedIn
       ? renderConsent(request, authRequest, env.OAUTH_PROVIDER, env.OWNER_PASSWORD)
-      : renderLogin(request);
+      : renderOwnerLoginForm(formAction(request));
   }
 
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
-  const form = await readForm(request);
-  if (!form) return page("Authorization failed", "<p>The request could not be processed.</p>");
+  const form = await readBoundedForm(request);
+  if (!form)
+    return securePage("Authorization failed", "<p>The request could not be processed.</p>");
 
-  if (form.get("action") === "login") {
-    const cookieCsrf = cookies(request).get(LOGIN_CSRF_COOKIE) ?? "";
-    const formCsrf = form.get("csrf") ?? "";
-    const csrfValid = cookieCsrf.length > 0 && (await timingSafeEqual(cookieCsrf, formCsrf));
-    const passwordValid = await timingSafeEqual(form.get("password") ?? "", env.OWNER_PASSWORD);
-    if (!csrfValid || !passwordValid) return renderLogin(request, true);
-
-    const response = new Response(null, {
-      status: 303,
-      headers: { location: formAction(request), "cache-control": "no-store" },
-    });
-    response.headers.append(
-      "set-cookie",
-      setCookie(SESSION_COOKIE, await createSession(env.OWNER_PASSWORD), SESSION_TTL_SECONDS),
-    );
-    response.headers.append("set-cookie", clearCookie(LOGIN_CSRF_COOKIE));
-    return response;
+  if (form.get("action") === "owner-login" || form.get("action") === "login") {
+    if (!(await ownerLoginIsValid(request, form, env.OWNER_PASSWORD))) {
+      return renderOwnerLoginForm(formAction(request), "", true);
+    }
+    return createOwnerLoginRedirect(formAction(request), env.OWNER_PASSWORD);
   }
 
   if (form.get("action") !== "consent" || !signedIn) {
-    return page("Authorization failed", "<p>The request could not be processed.</p>");
+    return securePage("Authorization failed", "<p>The request could not be processed.</p>");
   }
 
   const session = cookies(request).get(SESSION_COOKIE) ?? "";
   const expectedCsrf = await sign(`consent:${session}:${formAction(request)}`, env.OWNER_PASSWORD);
   if (!(await timingSafeEqual(form.get("csrf") ?? "", expectedCsrf))) {
-    return page("Authorization failed", "<p>The request could not be processed.</p>");
+    return securePage("Authorization failed", "<p>The request could not be processed.</p>");
   }
 
   if (form.get("decision") !== "approve") {
@@ -317,7 +370,8 @@ export async function handleAuthorize(request: Request, env: AuthEnv): Promise<R
   }
 
   const client = await env.OAUTH_PROVIDER.lookupClient(authRequest.clientId);
-  if (!client) return page("Authorization failed", "<p>The authorization request is invalid.</p>");
+  if (!client)
+    return securePage("Authorization failed", "<p>The authorization request is invalid.</p>");
   const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
     request: authRequest,
     userId: OWNER_USER_ID,

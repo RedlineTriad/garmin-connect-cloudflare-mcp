@@ -1,0 +1,46 @@
+export type GarminErrorCode =
+  | "authentication_failed"
+  | "account_locked"
+  | "phone_update_required"
+  | "mfa_required"
+  | "mfa_failed"
+  | "rate_limited"
+  | "timeout"
+  | "upstream_unavailable"
+  | "malformed_response"
+  | "not_linked"
+  | "storage_unavailable"
+  | "invalid_configuration";
+
+const SAFE_MESSAGES: Record<GarminErrorCode, string> = {
+  authentication_failed: "Garmin sign-in was not accepted.",
+  account_locked: "Garmin requires account recovery before linking can continue.",
+  phone_update_required: "Garmin requires an account update before linking can continue.",
+  mfa_required: "Garmin multi-factor authentication is required.",
+  mfa_failed: "Garmin could not verify that code.",
+  rate_limited: "Garmin sign-in is temporarily limited. Please wait before trying again.",
+  timeout: "Garmin did not respond in time.",
+  upstream_unavailable: "Garmin is temporarily unavailable.",
+  malformed_response: "Garmin returned an unexpected response.",
+  not_linked: "No verified Garmin account is linked.",
+  storage_unavailable: "Garmin account state could not be read safely.",
+  invalid_configuration: "Garmin account linking is not configured.",
+};
+
+export class GarminSafeError extends Error {
+  readonly code: GarminErrorCode;
+  readonly retryAfterSeconds?: number;
+
+  constructor(code: GarminErrorCode, options: { retryAfterSeconds?: number } = {}) {
+    super(SAFE_MESSAGES[code]);
+    this.name = "GarminSafeError";
+    this.code = code;
+    if (options.retryAfterSeconds !== undefined) {
+      this.retryAfterSeconds = options.retryAfterSeconds;
+    }
+  }
+}
+
+export function asGarminSafeError(error: unknown): GarminSafeError {
+  return error instanceof GarminSafeError ? error : new GarminSafeError("upstream_unavailable");
+}
