@@ -262,7 +262,7 @@ describe("verified Garmin session facade", () => {
         "/userprofile-service/socialProfile",
         new GarminConnectClient({ fetcher }),
       ),
-    ).rejects.toMatchObject({ code: "authentication_failed" });
+    ).rejects.toMatchObject({ code: "reauth_required" });
     expect(memory.puts).toBe(1);
     expect(memory.values.get("garmin:owner:tokens")).toBe(original);
   });

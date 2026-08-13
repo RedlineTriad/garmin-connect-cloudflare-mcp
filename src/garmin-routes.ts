@@ -102,7 +102,6 @@ async function requireRateAllowance(kv: KVNamespace, now: number): Promise<void>
   if (state && state.blockedUntil > now) {
     throw new GarminSafeError("rate_limited", {
       retryAfterSeconds: Math.max(1, Math.ceil((state.blockedUntil - now) / 1_000)),
-      diagnosticCode: "GS-L",
       rateLimitSource: "local",
     });
   }
@@ -149,8 +148,7 @@ function configurationReady(env: GarminRouteEnv): boolean {
 
 function errorResponse(request: Request, env: GarminRouteEnv, error: unknown): Promise<Response> {
   const safe = asGarminSafeError(error);
-  const notice = `${safe.message}${safe.diagnosticCode ? ` Reference ${safe.diagnosticCode}.` : ""}`;
-  return renderStatus(request, env, notice).then((response) => {
+  return renderStatus(request, env, safe.message).then((response) => {
     const status = safe.code === "rate_limited" ? 429 : 400;
     const body = response.body;
     const result = new Response(body, { status, headers: response.headers });
@@ -246,9 +244,6 @@ async function handleGarminRoutesInternal(
     return securePage("Garmin account", "<p>The request could not be processed.</p>", 400);
   } catch (error) {
     const safe = asGarminSafeError(error);
-    if (safe.diagnosticCode) {
-      console.warn(`[DEBUG-garmin-signin] code=${safe.diagnosticCode} class=${safe.code}`);
-    }
     if (
       safe.code === "authentication_failed" ||
       safe.code === "mfa_failed" ||

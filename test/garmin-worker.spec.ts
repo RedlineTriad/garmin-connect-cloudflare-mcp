@@ -335,7 +335,6 @@ describe("owner Garmin linking surface", () => {
     const session = await ownerSession();
     const { csrf } = await statusForm(session);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const badClient = new GarminConnectClient({
       fetcher: mockUpstream([
         upstreamHtml("embed"),
@@ -347,13 +346,9 @@ describe("owner Garmin linking surface", () => {
     const badHtml = await bad.text();
     expect(bad.status).toBe(400);
     expect(badHtml).toContain("Garmin sign-in was not accepted");
-    expect(badHtml).toContain("Reference GS-S3-I");
     expect(badHtml).not.toContain("upstream-body-canary");
     expect(badHtml).not.toContain(GARMIN_PASSWORD);
     expect(consoleError).not.toHaveBeenCalled();
-    expect(consoleWarn).toHaveBeenCalledWith(
-      "[DEBUG-garmin-signin] code=GS-S3-I class=authentication_failed",
-    );
 
     await env.GARMIN_KV.delete(GARMIN_STORAGE_KEYS.rateLimit);
     const limitedClient = new GarminConnectClient({
@@ -423,7 +418,6 @@ describe("owner Garmin linking surface", () => {
     const rejected = await submitLink(session, csrf, client);
 
     expect(rejected.status).toBe(429);
-    expect(await rejected.text()).toContain("Reference GS-L");
     expect(await env.GARMIN_KV.get(GARMIN_STORAGE_KEYS.rateLimit, "json")).toEqual(state);
     expect(client.fetcher).not.toHaveBeenCalled();
   });

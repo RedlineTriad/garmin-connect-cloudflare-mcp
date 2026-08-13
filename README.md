@@ -83,11 +83,11 @@ reaching Garmin, `GARMIN_MFA_COORDINATOR` transactionally grants one claim for t
 the random continuation state. It never stores Garmin cookies, credentials, MFA codes, tokens, or
 MCP session state. The encrypted continuation itself remains in `GARMIN_KV`.
 
-OAuth1 and OAuth2 token pairs are stored as one authenticated AES-GCM record in `GARMIN_KV`.
+Garmin DI access and refresh tokens are stored as one authenticated AES-GCM record in `GARMIN_KV`.
 Non-secret owner and created/updated/expiry metadata is present on the versioned envelope; token
-values remain encrypted. OAuth2 refresh is performed by a signed exchange using the retained
-OAuth1 pair, and the complete replacement pair is committed with one KV write only after Garmin
-accepts and verifies it.
+values remain encrypted. Refresh uses Garmin's DI OAuth token endpoint, and the complete replacement
+pair is committed with one KV write only after Garmin accepts and verifies it. Records created by
+the previous OAuth1-based flow remain readable and refreshable during migration.
 
 Unlinking deletes local state. This project does **not** claim to revoke tokens at Garmin because no
 supported Garmin token-revocation endpoint was verified.

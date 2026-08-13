@@ -2,6 +2,8 @@ export type GarminErrorCode =
   | "authentication_failed"
   | "account_locked"
   | "phone_update_required"
+  | "account_action_required"
+  | "challenge_required"
   | "mfa_required"
   | "mfa_failed"
   | "rate_limited"
@@ -21,6 +23,9 @@ const SAFE_MESSAGES: Record<GarminErrorCode, string> = {
   authentication_failed: "Garmin sign-in was not accepted.",
   account_locked: "Garmin requires account recovery before linking can continue.",
   phone_update_required: "Garmin requires an account update before linking can continue.",
+  account_action_required: "Garmin requires an account action before linking can continue.",
+  challenge_required:
+    "Garmin requires an interactive sign-in challenge before linking can continue.",
   mfa_required: "Garmin multi-factor authentication is required.",
   mfa_failed: "Garmin could not verify that code.",
   rate_limited: "Garmin sign-in is temporarily limited. Please wait before trying again.",
@@ -40,14 +45,12 @@ const SAFE_MESSAGES: Record<GarminErrorCode, string> = {
 export class GarminSafeError extends Error {
   readonly code: GarminErrorCode;
   readonly retryAfterSeconds?: number;
-  readonly diagnosticCode?: string;
   readonly rateLimitSource?: "local" | "upstream";
 
   constructor(
     code: GarminErrorCode,
     options: {
       retryAfterSeconds?: number;
-      diagnosticCode?: string;
       rateLimitSource?: "local" | "upstream";
     } = {},
   ) {
@@ -56,9 +59,6 @@ export class GarminSafeError extends Error {
     this.code = code;
     if (options.retryAfterSeconds !== undefined) {
       this.retryAfterSeconds = options.retryAfterSeconds;
-    }
-    if (options.diagnosticCode !== undefined) {
-      this.diagnosticCode = options.diagnosticCode;
     }
     if (options.rateLimitSource !== undefined) {
       this.rateLimitSource = options.rateLimitSource;

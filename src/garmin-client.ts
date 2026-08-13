@@ -27,6 +27,7 @@ const DI_CLIENT_IDS = [
   "GARMIN_CONNECT_MOBILE_ANDROID_DI",
   "GARMIN_CONNECT_MOBILE_IOS_DI",
 ] as const;
+type DiClientId = (typeof DI_CLIENT_IDS)[number];
 const PROFILE_URL = "https://connectapi.garmin.com/userprofile-service/socialProfile";
 const API_ORIGIN = "https://connectapi.garmin.com";
 const USER_AGENT =
@@ -84,6 +85,13 @@ function jwtPayload(token: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+function resolveDiClientId(accessToken: string, fallback: DiClientId): DiClientId {
+  const candidate = jwtPayload(accessToken)?.client_id;
+  return typeof candidate === "string" && DI_CLIENT_IDS.includes(candidate as DiClientId)
+    ? (candidate as DiClientId)
+    : fallback;
 }
 
 export interface GarminClientOptions {
@@ -248,10 +256,10 @@ function classifySignin(html: string): "success" | "mfa" {
     title.includes("incorrect") ||
     body.includes("invalid credentials")
   ) {
-    throw new GarminSafeError("authentication_failed", { diagnosticCode: "GS-S3-I" });
+    throw new GarminSafeError("authentication_failed");
   }
   if (body.includes("unable to sign in")) {
-    throw new GarminSafeError("authentication_failed", { diagnosticCode: "GS-S3-U" });
+    throw new GarminSafeError("account_action_required");
   }
   throw new GarminSafeError("malformed_response");
 }
@@ -346,10 +354,10 @@ export class GarminConnectClient {
         const retryAfter = Number(response.headers.get("retry-after") ?? 0);
         throw new GarminSafeError("rate_limited", {
           retryAfterSeconds: Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : 3600,
-          diagnosticCode: `GS-U-${response.status}`,
           rateLimitSource: "upstream",
         });
       }
+      if (response.status === 408) throw new GarminSafeError("timeout");
       if (response.status >= 500) throw new GarminSafeError("upstream_unavailable");
       return response;
     } catch (error) {
@@ -423,11 +431,8 @@ export class GarminConnectClient {
       body: form,
     });
     if (!resultResponse.ok) {
-      if (resultResponse.status === 401 || resultResponse.status === 403) {
-        throw new GarminSafeError("authentication_failed", {
-          diagnosticCode: `GS-S3-${resultResponse.status}`,
-        });
-      }
+      if (resultResponse.status === 403) throw new GarminSafeError("challenge_required");
+      if (resultResponse.status === 401) throw new GarminSafeError("authentication_failed");
       throw new GarminSafeError("upstream_unavailable");
     }
     const resultHtml = await boundedText(resultResponse);
@@ -522,7 +527,6 @@ export class GarminConnectClient {
     ticket: string,
     serviceUrl: string,
   ): Promise<{ diClientId: string; oauth2: GarminOAuth2Token }> {
-    let lastStatus = 0;
     for (const clientId of DI_CLIENT_IDS) {
       const response = await this.request(DI_TOKEN_URL, {
         method: "POST",
@@ -539,7 +543,6 @@ export class GarminConnectClient {
           service_url: serviceUrl,
         }),
       });
-      lastStatus = response.status;
       if (!response.ok) {
         await response.body?.cancel();
         continue;
@@ -553,25 +556,18 @@ export class GarminConnectClient {
       }
       try {
         const oauth2 = validDiOAuth2(value, this.now());
-        const tokenClientId = jwtPayload(oauth2.accessToken)?.client_id;
-        const diClientId =
-          typeof tokenClientId === "string" &&
-          DI_CLIENT_IDS.includes(tokenClientId as (typeof DI_CLIENT_IDS)[number])
-            ? tokenClientId
-            : clientId;
+        const diClientId = resolveDiClientId(oauth2.accessToken, clientId);
         return { diClientId, oauth2 };
       } catch (error) {
         if (error instanceof GarminSafeError && error.code !== "malformed_response") throw error;
       }
     }
-    throw new GarminSafeError("protocol_changed", {
-      diagnosticCode: `GS-DI-${lastStatus || "M"}`,
-    });
+    throw new GarminSafeError("protocol_changed");
   }
 
   private async refreshDi(record: GarminTokenRecord): Promise<GarminTokenRecord> {
     const clientId = record.diClientId;
-    if (!clientId || !DI_CLIENT_IDS.includes(clientId as (typeof DI_CLIENT_IDS)[number])) {
+    if (!clientId || !DI_CLIENT_IDS.includes(clientId as DiClientId)) {
       throw new GarminSafeError("reauth_required");
     }
     const response = await this.request(DI_TOKEN_URL, {
@@ -603,12 +599,7 @@ export class GarminConnectClient {
       throw new GarminSafeError("malformed_response");
     }
     const oauth2 = validDiOAuth2(value, this.now(), record.oauth2.refreshToken);
-    const tokenClientId = jwtPayload(oauth2.accessToken)?.client_id;
-    const diClientId =
-      typeof tokenClientId === "string" &&
-      DI_CLIENT_IDS.includes(tokenClientId as (typeof DI_CLIENT_IDS)[number])
-        ? tokenClientId
-        : clientId;
+    const diClientId = resolveDiClientId(oauth2.accessToken, clientId as DiClientId);
     return { ...record, updatedAt: this.now(), diClientId, oauth2 };
   }
 
@@ -664,9 +655,7 @@ export class GarminConnectClient {
       body,
     });
     if (!response.ok) {
-      throw new GarminSafeError("authentication_failed", {
-        diagnosticCode: `GS-S5-${response.status}`,
-      });
+      throw new GarminSafeError("reauth_required");
     }
     try {
       return validOAuth2(JSON.parse(await boundedText(response)), this.now());
@@ -676,9 +665,10 @@ export class GarminConnectClient {
     }
   }
 
-  private async verify(oauth2: GarminOAuth2Token, di = false): Promise<void> {
+  private async verify(oauth2: GarminOAuth2Token, mode: "di" | "legacy" = "legacy"): Promise<void> {
+    const isDi = mode === "di";
     const response = await this.request(PROFILE_URL, {
-      headers: di
+      headers: isDi
         ? nativeHeaders({
             authorization: `Bearer ${oauth2.accessToken}`,
             accept: "application/json",
@@ -687,12 +677,9 @@ export class GarminConnectClient {
     });
     if (!response.ok) {
       throw new GarminSafeError(
-        di && (response.status === 401 || response.status === 403)
+        isDi && (response.status === 401 || response.status === 403)
           ? "protocol_changed"
-          : "authentication_failed",
-        {
-          diagnosticCode: `${di ? "GS-DI-V" : "GS-S6"}-${response.status}`,
-        },
+          : "reauth_required",
       );
     }
     try {
@@ -706,7 +693,7 @@ export class GarminConnectClient {
 
   private async completeLogin(ticket: string): Promise<GarminTokenRecord> {
     const { diClientId, oauth2 } = await this.exchangeServiceTicket(ticket, SSO_EMBED);
-    await this.verify(oauth2, true);
+    await this.verify(oauth2, "di");
     const now = this.now();
     return { schema: 1, owner: "owner", createdAt: now, updatedAt: now, diClientId, oauth2 };
   }
@@ -714,7 +701,7 @@ export class GarminConnectClient {
   async refresh(record: GarminTokenRecord): Promise<GarminTokenRecord> {
     if (record.diClientId) {
       const refreshed = await this.refreshDi(record);
-      await this.verify(refreshed.oauth2, true);
+      await this.verify(refreshed.oauth2, "di");
       return refreshed;
     }
     if (!record.oauth1) throw new GarminSafeError("reauth_required");

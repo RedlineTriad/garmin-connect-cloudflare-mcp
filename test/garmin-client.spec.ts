@@ -82,6 +82,7 @@ describe("Garmin protocol client safe failures", () => {
     [html("<title>Invalid credentials</title>"), "authentication_failed"],
     [html('<title>Account locked</title><script>var status="locked"</script>'), "account_locked"],
     [html("<title>Update Phone Number</title>"), "phone_update_required"],
+    [html("<title>Unable to sign in</title>"), "account_action_required"],
     [html("<title>Something changed</title>"), "malformed_response"],
   ])("maps sign-in responses without exposing their bodies", async (loginResponse, code) => {
     const client = new GarminConnectClient({
@@ -105,10 +106,38 @@ describe("Garmin protocol client safe failures", () => {
       .catch((caught) => caught);
     expect(error).toMatchObject({
       code: "rate_limited",
-      diagnosticCode: "GS-U-429",
       rateLimitSource: "upstream",
     });
     expect(String(error)).not.toContain("cloudflare-1015-canary");
+  });
+
+  it("maps DI contract rejection separately from credentials and transient timeouts", async () => {
+    const signinSuccess = html(
+      '<title>Success</title><a href="/sso/embed?ticket=ST-current-flow"></a>',
+    );
+    const rejected = new GarminConnectClient({
+      fetcher: sequence([
+        embedPage.clone(),
+        signinPage.clone(),
+        signinSuccess.clone(),
+        ...Array.from({ length: 4 }, () => new Response(null, { status: 400 })),
+      ]),
+    });
+    await expect(
+      rejected.beginLogin("person@example.com", "password-canary", "state"),
+    ).rejects.toMatchObject({ code: "protocol_changed" });
+
+    const timedOut = new GarminConnectClient({
+      fetcher: sequence([
+        embedPage.clone(),
+        signinPage.clone(),
+        signinSuccess.clone(),
+        new Response(null, { status: 408 }),
+      ]),
+    });
+    await expect(
+      timedOut.beginLogin("person@example.com", "password-canary", "state"),
+    ).rejects.toMatchObject({ code: "timeout" });
   });
 
   it("distinguishes an SSO POST 403 from rejected credentials without exposing content", async () => {
@@ -123,8 +152,7 @@ describe("Garmin protocol client safe failures", () => {
       .beginLogin("person@example.com", "password-canary", "state")
       .catch((caught) => caught);
     expect(error).toMatchObject({
-      code: "authentication_failed",
-      diagnosticCode: "GS-S3-403",
+      code: "challenge_required",
     });
     expect(String(error)).not.toContain("cloudflare-challenge-canary");
   });
