@@ -7,11 +7,11 @@
   "kv_namespaces": [
     {
       "binding": "OAUTH_KV",
-      "id": "00000000000000000000000000000000",
+      "id": "28bc4320f9d84044846930ee67505315",
     },
     {
       "binding": "GARMIN_KV",
-      "id": "00000000000000000000000000000000",
+      "id": "7ee732cc3bc7490da509dc22586f5704",
     },
   ],
   "durable_objects": {

@@ -1,15 +1,43 @@
 # Garmin Cloud MCP
 
 A personal, stateless [Model Context Protocol](https://modelcontextprotocol.io/) server for
-Cloudflare Workers. The protected MCP endpoint currently exposes only a harmless, read-only `ping`
-tool. The owner can securely link one personal Garmin Connect account in the browser, but Garmin
-data tools are intentionally not part of this slice.
+Cloudflare Workers. The protected MCP endpoint exposes five bounded, read-only tools for one
+securely linked personal Garmin Connect account.
 
 The MCP endpoint uses Cloudflare's `createMcpHandler()` with a fresh MCP server for every request.
 There are no MCP protocol sessions, SSE endpoints, or retained MCP transport state. Inbound OAuth
 grants/codes/tokens and encrypted Garmin linking state are retained in separate Cloudflare KV
 namespaces. A narrowly scoped, single-owner Durable Object coordinates one-time MFA consumption;
 it is application security state, not MCP transport state.
+
+## Tools
+
+All returned values are normalized into stable JSON shapes and also rendered as MCP text content.
+Unavailable scalar metrics are `null`; fields Garmin adds later are omitted. GPS polylines, charts,
+raw health/sleep samples, and other bulky arrays are never passed through.
+
+| Tool               | Purpose                                                             | Input and bounds                                                                   |
+| ------------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `get_profile`      | Concise owner profile                                               | No input                                                                           |
+| `list_activities`  | Newest-first activity summaries                                     | `start` defaults to `0` (maximum `10000`); `limit` defaults to `20` (maximum `50`) |
+| `get_activity`     | One activity summary with at most 20 basic splits                   | Positive Garmin activity ID as a decimal string                                    |
+| `get_daily_health` | Steps, heart rate, stress, body battery, intensity, and respiration | One real `YYYY-MM-DD` local Garmin calendar date                                   |
+| `get_sleep`        | Sleep total, stages, scores, SpO2, stress, and respiration          | One real `YYYY-MM-DD` local Garmin calendar date                                   |
+
+Examples:
+
+```json
+{ "name": "list_activities", "arguments": { "start": 0, "limit": 10 } }
+{ "name": "get_activity", "arguments": { "activityId": "1234567890" } }
+{ "name": "get_daily_health", "arguments": { "date": "2026-08-12" } }
+{ "name": "get_sleep", "arguments": { "date": "2026-08-12" } }
+```
+
+Each normalized result is capped at 64 KiB. Garmin's upstream JSON is capped at 2 MiB before
+normalization; responses above either limit fail safely. Activity list results are capped to the
+requested page and activity splits to 20. This service sends requests to Garmin Connect and stores
+encrypted Garmin authorization tokens in Cloudflare KV. It does not retain Garmin response data or
+MCP transport/session state.
 
 ## Authorization
 
@@ -99,10 +127,11 @@ An unauthenticated request to `/mcp` returns a Bearer challenge pointing to:
 
 The authorization-server metadata is at `/.well-known/oauth-authorization-server`.
 
-## Cloudflare configuration
+## Cloudflare configuration and deployment
 
-The committed KV namespace ID is an all-zero placeholder, not a real namespace. Before a future
-deployment, create the namespace and replace that placeholder with the returned ID:
+The committed `OAUTH_KV` and `GARMIN_KV` IDs identify this Worker's production namespaces. For a
+new Cloudflare account, create replacement namespaces, update those IDs, put the independent
+secrets, generate fresh types, and deploy with Wrangler:
 
 ```sh
 pnpm wrangler kv namespace create OAUTH_KV --binding OAUTH_KV
@@ -110,13 +139,14 @@ pnpm wrangler kv namespace create GARMIN_KV --binding GARMIN_KV
 pnpm wrangler secret put OWNER_PASSWORD
 pnpm wrangler secret put GARMIN_TOKEN_ENCRYPTION_KEY
 pnpm typegen
+pnpm wrangler deploy
 ```
 
 Set `GARMIN_TOKEN_ENCRYPTION_KEY` to `v1:` followed by a base64url-encoded 32-byte random key, as in
 the local setup example. It must be independent of `OWNER_PASSWORD`. Alternatively, add
 `--update-config` to each KV command and review its `wrangler.jsonc` edit. Never commit a real
-password, encryption key, or `.dev.vars`. Namespace IDs are configuration rather than secrets, but
-this repository deliberately does not commit account-specific IDs.
+password, encryption key, or `.dev.vars`. Namespace IDs are non-secret configuration and are
+intentionally committed for this private application.
 
 Rotating the encryption key makes existing Garmin records unreadable. For recovery, restore the
 old key or use the authenticated `/garmin` recovery button to discard unreadable state, then link
@@ -141,8 +171,8 @@ Garmin's official site and retry later. If saved tokens stop refreshing, unlink 
 
 ## Connect from ChatGPT
 
-ChatGPT needs a publicly reachable HTTPS deployment; it cannot connect directly to the local Vite
-URL. No deployment is performed by this task.
+ChatGPT needs the publicly reachable HTTPS Worker deployment; it cannot connect directly to the
+local Vite URL. Garmin account linking and ChatGPT app creation remain interactive owner steps.
 
 1. In ChatGPT, enable developer mode for the workspace/account under **Settings → Apps → Advanced
    settings** (the exact controls depend on plan and workspace role).
@@ -152,7 +182,7 @@ URL. No deployment is performed by this task.
 4. Request `garmin:read offline_access`. `offline_access` is required for ChatGPT to retain access
    by refreshing expired access tokens.
 5. Complete the owner-password sign-in, review the explicit consent page, authorize, and let ChatGPT
-   scan the tools. Only `ping` should appear in this slice.
+   scan the five read-only tools.
 
 The `/register` DCR endpoint remains advertised for older MCP clients that cannot use CIMD. It is a
 compatibility fallback, not the registration option to select in ChatGPT. DCR accepts only supported
@@ -180,8 +210,11 @@ independent authenticated initialize, list, and call requests and assert that no
 is returned. The suite also covers discovery, CIMD advertisement, DCR constraints, PKCE/scope/
 resource rejection, login and consent CSRF, bearer challenges, refresh rotation, secret leakage,
 public health, streamed body bounds, encrypted storage, concurrent one-time MFA, Garmin failure
-mapping, and atomic Garmin token refresh persistence.
+mapping, endpoint contracts, response normalization and bounds, and atomic Garmin token refresh
+persistence.
 
-This project does not include an automatic deploy command or workflow. Task 1 is intended to be
-built and tested locally without deploying to Cloudflare; this account-linking slice likewise does
-not deploy.
+After deployment, open `https://YOUR_WORKER_HOST/garmin` and link the Garmin account before using
+the tools. If Garmin authorization expires, use the same page to unlink/relink. For code updates,
+run all checks, push `main`, wait for GitHub Actions, then run `pnpm wrangler deploy`. For encryption
+key rotation, retain the previous key until the existing record is deliberately discarded and the
+account is linked again; changing the key alone makes the current record unreadable.

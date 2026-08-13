@@ -8,6 +8,10 @@ export type GarminErrorCode =
   | "timeout"
   | "upstream_unavailable"
   | "malformed_response"
+  | "invalid_input"
+  | "not_found"
+  | "reauth_required"
+  | "response_too_large"
   | "not_linked"
   | "storage_unavailable"
   | "invalid_configuration";
@@ -22,6 +26,10 @@ const SAFE_MESSAGES: Record<GarminErrorCode, string> = {
   timeout: "Garmin did not respond in time.",
   upstream_unavailable: "Garmin is temporarily unavailable.",
   malformed_response: "Garmin returned an unexpected response.",
+  invalid_input: "The Garmin tool input is invalid.",
+  not_found: "Garmin could not find the requested data.",
+  reauth_required: "Garmin authorization has expired. Relink the account at /garmin.",
+  response_too_large: "The Garmin response exceeded the safe output limit.",
   not_linked: "No verified Garmin account is linked.",
   storage_unavailable: "Garmin account state could not be read safely.",
   invalid_configuration: "Garmin account linking is not configured.",

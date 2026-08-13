@@ -106,7 +106,7 @@ async function rejectUnsupportedTokenScopes(request: Request): Promise<Response 
 }
 
 export function createAuthorizedWorker(
-  handleMcp: NonNullable<ExportedHandler<AppEnv>["fetch"]>,
+  handleMcp: (request: Request, env: AppEnv, ctx: ExecutionContext) => Promise<Response>,
 ): ExportedHandler<Env> & { fetch: NonNullable<ExportedHandler<Env>["fetch"]> } {
   const mcpApiHandler = {
     async fetch(request, env, ctx): Promise<Response> {

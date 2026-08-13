@@ -65,7 +65,7 @@ describe("verified Garmin session facade", () => {
         "/userprofile-service/socialProfile",
         client,
       ),
-    ).rejects.toMatchObject({ code: "authentication_failed" });
+    ).rejects.toMatchObject({ code: "reauth_required" });
     expect(client.authenticatedGet).toHaveBeenCalledTimes(2);
     expect(client.refresh).toHaveBeenCalledTimes(1);
   });
@@ -83,7 +83,7 @@ describe("verified Garmin session facade", () => {
         "/userprofile-service/socialProfile",
         client,
       ),
-    ).rejects.toMatchObject({ code: "authentication_failed" });
+    ).rejects.toMatchObject({ code: "reauth_required" });
     expect(client.authenticatedGet).toHaveBeenCalledTimes(1);
     expect(client.refresh).toHaveBeenCalledTimes(1);
   });
@@ -102,6 +102,28 @@ describe("verified Garmin session facade", () => {
         client,
       ),
     ).rejects.toMatchObject({ code: "upstream_unavailable" });
+  });
+
+  it.each([
+    [new Response(null, { status: 404 }), { code: "not_found" }],
+    [
+      new Response(null, { status: 429, headers: { "retry-after": "90" } }),
+      { code: "rate_limited", retryAfterSeconds: 90 },
+    ],
+    [new Response(null, { status: 502 }), { code: "upstream_unavailable" }],
+  ])("maps safe actionable upstream API statuses", async (upstream, expected) => {
+    const memory = new MemoryKv();
+    const namespace = memory.namespace();
+    await saveGarminTokens(namespace, KEY, tokens("access"));
+    const client = new GarminConnectClient({ fetcher: vi.fn() as unknown as typeof fetch });
+    vi.spyOn(client, "authenticatedGet").mockResolvedValue(upstream);
+    await expect(
+      garminAuthenticatedGet(
+        { GARMIN_KV: namespace, GARMIN_TOKEN_ENCRYPTION_KEY: KEY },
+        "/activity-service/activity/42",
+        client,
+      ),
+    ).rejects.toMatchObject(expected);
   });
 
   it("runs the real signed refresh, verifies it, then atomically stores it", async () => {

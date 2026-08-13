@@ -1,0 +1,1124 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Garmin Cloud MCP worker > serves the five annotated Garmin read tools across independent stateless requests 1`] = `
+{
+  "get_activity": {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "activityId": {
+          "description": "Positive Garmin activity ID as a decimal string (up to 20 digits)",
+          "pattern": "^[1-9]\\d{0,19}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "activityId",
+      ],
+      "type": "object",
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "activityId": {
+              "pattern": "^[1-9]\\d{0,19}$",
+              "type": "string",
+            },
+            "activityName": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "activityType": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "aerobicTrainingEffect": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "anaerobicTrainingEffect": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "averageHeartRate": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "averageSpeedMetersPerSecond": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "calories": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "deviceName": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "distanceMeters": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "durationSeconds": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "elapsedDurationSeconds": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "elevationGainMeters": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "maxHeartRate": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "maxSpeedMetersPerSecond": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "movingDurationSeconds": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "splits": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "averageHeartRate": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "distanceMeters": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "durationSeconds": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "maxHeartRate": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "movingDurationSeconds": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "splitType": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                },
+                "required": [
+                  "splitType",
+                  "distanceMeters",
+                  "durationSeconds",
+                  "movingDurationSeconds",
+                  "averageHeartRate",
+                  "maxHeartRate",
+                ],
+                "type": "object",
+              },
+              "maxItems": 20,
+              "type": "array",
+            },
+            "startTimeGMT": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "startTimeLocal": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+          },
+          "required": [
+            "activityId",
+            "activityName",
+            "activityType",
+            "startTimeLocal",
+            "startTimeGMT",
+            "durationSeconds",
+            "distanceMeters",
+            "calories",
+            "averageHeartRate",
+            "maxHeartRate",
+            "elevationGainMeters",
+            "description",
+            "elapsedDurationSeconds",
+            "movingDurationSeconds",
+            "averageSpeedMetersPerSecond",
+            "maxSpeedMetersPerSecond",
+            "aerobicTrainingEffect",
+            "anaerobicTrainingEffect",
+            "deviceName",
+            "splits",
+          ],
+          "type": "object",
+        },
+      },
+      "required": [
+        "data",
+      ],
+      "type": "object",
+    },
+  },
+  "get_daily_health": {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "date": {
+          "description": "Garmin local calendar date in YYYY-MM-DD format",
+          "type": "string",
+        },
+      },
+      "required": [
+        "date",
+      ],
+      "type": "object",
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "averageHeartRate": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "averageRespiration": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "averageStress": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "bodyBatteryCharged": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "bodyBatteryDrained": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "bodyBatteryHighest": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "bodyBatteryLowest": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "date": {
+              "type": "string",
+            },
+            "highestRespiration": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "intensityMinutesGoal": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "lowestRespiration": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "maxHeartRate": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "maxStress": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "moderateIntensityMinutes": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "restingHeartRate": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "stepGoal": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "steps": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "vigorousIntensityMinutes": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+          },
+          "required": [
+            "date",
+            "steps",
+            "stepGoal",
+            "restingHeartRate",
+            "averageHeartRate",
+            "maxHeartRate",
+            "averageStress",
+            "maxStress",
+            "bodyBatteryHighest",
+            "bodyBatteryLowest",
+            "bodyBatteryCharged",
+            "bodyBatteryDrained",
+            "moderateIntensityMinutes",
+            "vigorousIntensityMinutes",
+            "intensityMinutesGoal",
+            "averageRespiration",
+            "highestRespiration",
+            "lowestRespiration",
+          ],
+          "type": "object",
+        },
+      },
+      "required": [
+        "data",
+      ],
+      "type": "object",
+    },
+  },
+  "get_profile": {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {},
+      "type": "object",
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "displayName": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "fullName": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "timeZone": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "userName": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+          },
+          "required": [
+            "displayName",
+            "fullName",
+            "userName",
+            "location",
+            "timeZone",
+          ],
+          "type": "object",
+        },
+      },
+      "required": [
+        "data",
+      ],
+      "type": "object",
+    },
+  },
+  "get_sleep": {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "date": {
+          "description": "Garmin local calendar date in YYYY-MM-DD format",
+          "type": "string",
+        },
+      },
+      "required": [
+        "date",
+      ],
+      "type": "object",
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "averageRespiration": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "averageSleepStress": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "averageSpO2": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "date": {
+              "type": "string",
+            },
+            "highestRespiration": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "lowestRespiration": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "lowestSpO2": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "napSeconds": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "scores": {
+              "additionalProperties": false,
+              "properties": {
+                "awakeCount": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "deep": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "duration": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "light": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "overall": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "quality": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "rem": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "stress": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+              },
+              "required": [
+                "overall",
+                "quality",
+                "duration",
+                "stress",
+                "deep",
+                "light",
+                "rem",
+                "awakeCount",
+              ],
+              "type": "object",
+            },
+            "sleepEndLocal": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "sleepStartLocal": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "stages": {
+              "additionalProperties": false,
+              "properties": {
+                "awakeSeconds": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "deepSeconds": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "lightSeconds": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "remSeconds": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "unmeasurableSeconds": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+              },
+              "required": [
+                "deepSeconds",
+                "lightSeconds",
+                "remSeconds",
+                "awakeSeconds",
+                "unmeasurableSeconds",
+              ],
+              "type": "object",
+            },
+            "totalSleepSeconds": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+          },
+          "required": [
+            "date",
+            "sleepStartLocal",
+            "sleepEndLocal",
+            "totalSleepSeconds",
+            "napSeconds",
+            "stages",
+            "scores",
+            "averageSleepStress",
+            "averageSpO2",
+            "lowestSpO2",
+            "averageRespiration",
+            "highestRespiration",
+            "lowestRespiration",
+          ],
+          "type": "object",
+        },
+      },
+      "required": [
+        "data",
+      ],
+      "type": "object",
+    },
+  },
+  "list_activities": {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "limit": {
+          "default": 20,
+          "description": "Page size from 1 to 50; defaults to 20",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "start": {
+          "default": 0,
+          "description": "Zero-based activity offset; defaults to 0",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer",
+        },
+      },
+      "type": "object",
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "activities": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "activityId": {
+                    "pattern": "^[1-9]\\d{0,19}$",
+                    "type": "string",
+                  },
+                  "activityName": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "activityType": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "averageHeartRate": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "calories": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "distanceMeters": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "durationSeconds": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "elevationGainMeters": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "maxHeartRate": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "startTimeGMT": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "startTimeLocal": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                },
+                "required": [
+                  "activityId",
+                  "activityName",
+                  "activityType",
+                  "startTimeLocal",
+                  "startTimeGMT",
+                  "durationSeconds",
+                  "distanceMeters",
+                  "calories",
+                  "averageHeartRate",
+                  "maxHeartRate",
+                  "elevationGainMeters",
+                ],
+                "type": "object",
+              },
+              "maxItems": 50,
+              "type": "array",
+            },
+            "count": {
+              "maximum": 50,
+              "minimum": 0,
+              "type": "integer",
+            },
+            "hasMore": {
+              "type": "boolean",
+            },
+            "limit": {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer",
+            },
+            "start": {
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "integer",
+            },
+          },
+          "required": [
+            "start",
+            "limit",
+            "count",
+            "hasMore",
+            "activities",
+          ],
+          "type": "object",
+        },
+      },
+      "required": [
+        "data",
+      ],
+      "type": "object",
+    },
+  },
+}
+`;

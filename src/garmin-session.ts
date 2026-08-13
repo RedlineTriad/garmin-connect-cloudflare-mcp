@@ -32,11 +32,15 @@ async function refreshAndPersist(
 
 function mapApiStatus(response: Response): never {
   if (response.status === 401 || response.status === 403) {
-    throw new GarminSafeError("authentication_failed");
+    throw new GarminSafeError("reauth_required");
   }
   if (response.status === 429 || response.status === 1015) {
-    throw new GarminSafeError("rate_limited");
+    const retryAfter = Number(response.headers.get("retry-after") ?? 0);
+    throw new GarminSafeError("rate_limited", {
+      retryAfterSeconds: Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : 3600,
+    });
   }
+  if (response.status === 404) throw new GarminSafeError("not_found");
   if (response.status >= 500) throw new GarminSafeError("upstream_unavailable");
   throw new GarminSafeError("malformed_response");
 }
