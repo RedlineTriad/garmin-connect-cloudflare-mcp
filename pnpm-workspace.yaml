@@ -1,0 +1,17 @@
+packages:
+  - .
+
+shellEmulator: true
+strictDepBuilds: true
+trustPolicy: no-downgrade
+
+allowBuilds:
+  core-js-pure: true
+  esbuild: true
+  workerd: true
+
+minimumReleaseAgeExclude:
+  - "@cloudflare/vite-plugin@1.52.1"
+  - "@cloudflare/vitest-pool-workers@0.21.3"
+  - miniflare@5.20260811.1-alpha
+  - wrangler@4.123.0
