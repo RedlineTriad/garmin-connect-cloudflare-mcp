@@ -2,8 +2,10 @@ import { createExecutionContext } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
+import { FORM_LIMIT_BYTES } from "../src/auth";
 import { saveGarminTokens, type GarminTokenRecord } from "../src/garmin-storage";
 import worker, { type AppEnv } from "../src/index";
+import { streamedBody } from "./helpers/streamed-body";
 
 const BASE_URL = "https://example.com";
 const MCP_URL = `${BASE_URL}/mcp`;
@@ -436,6 +438,29 @@ describe("Garmin Cloud MCP worker", () => {
     );
     expect(token.status).toBe(400);
     await expect(token.json()).resolves.toMatchObject({ error: "invalid_scope" });
+  });
+
+  it("rejects oversized token forms before OAuth processing", async () => {
+    const cancel = vi.fn();
+    const response = await exports.default.fetch(
+      new Request(`${BASE_URL}/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: streamedBody(
+          [new Uint8Array(FORM_LIMIT_BYTES), new Uint8Array(1), new Uint8Array(10_000)],
+          cancel,
+        ),
+        // @ts-expect-error Node's Request requires duplex for streamed test bodies.
+        duplex: "half",
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request",
+      error_description: "The token request body is invalid or too large.",
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 
   it("uses generic login errors, protects CSRF, and never leaks the owner secret", async () => {

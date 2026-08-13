@@ -1,3 +1,4 @@
+import { readBoundedResponseBytes } from "./bounded-response";
 import { GarminConnectClient } from "./garmin-client";
 import {
   ACTIVITY_ID_PATTERN,
@@ -109,45 +110,9 @@ function normalizeActivity(value: unknown): GarminActivitySummary | null {
   };
 }
 
-async function rejectOversizedBody(response: Response): Promise<never> {
-  await response.body?.cancel().catch(() => undefined);
-  throw new GarminSafeError("malformed_response");
-}
-
 export async function boundedJson(response: Response): Promise<unknown> {
-  const declaredHeader = response.headers.get("content-length");
-  if (declaredHeader !== null) {
-    const declared = Number(declaredHeader);
-    if (!Number.isSafeInteger(declared) || declared < 0 || declared > MAX_UPSTREAM_JSON_BYTES) {
-      return rejectOversizedBody(response);
-    }
-  }
-  if (!response.body) throw new GarminSafeError("malformed_response");
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_UPSTREAM_JSON_BYTES) {
-        await reader.cancel().catch(() => undefined);
-        throw new GarminSafeError("malformed_response");
-      }
-      chunks.push(value);
-    }
-  } catch (error) {
-    if (error instanceof GarminSafeError) throw error;
-    await reader.cancel().catch(() => undefined);
-    throw new GarminSafeError("malformed_response");
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  const bytes = await readBoundedResponseBytes(response, MAX_UPSTREAM_JSON_BYTES);
+  if (!bytes) throw new GarminSafeError("malformed_response");
   try {
     return JSON.parse(
       new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { GARMIN_ENDPOINTS, GarminConnectClient } from "../src/garmin-client";
+import { streamedBody } from "./helpers/streamed-body";
 
 function html(value: string, init: ResponseInit = {}): Response {
   return new Response(value, {
@@ -49,6 +50,22 @@ describe("Garmin protocol client safe failures", () => {
       .catch((caught) => caught);
     expect(error).toMatchObject({ code: "rate_limited" });
     expect(String(error)).not.toContain("cloudflare-1015-canary");
+  });
+
+  it("stops and cancels oversized chunked Garmin protocol responses", async () => {
+    const cancel = vi.fn();
+    const oversized = new Response(
+      streamedBody(
+        [new Uint8Array(512 * 1_024), new Uint8Array(1), new Uint8Array(10_000)],
+        cancel,
+      ),
+    );
+    const client = new GarminConnectClient({ fetcher: sequence([oversized]) });
+
+    await expect(
+      client.beginLogin("person@example.com", "password-canary", "state"),
+    ).rejects.toMatchObject({ code: "malformed_response" });
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 
   it("aborts an upstream request at the configured timeout", async () => {

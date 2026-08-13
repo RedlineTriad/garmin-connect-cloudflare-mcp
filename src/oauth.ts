@@ -4,7 +4,7 @@ import {
   type OAuthHelpers,
 } from "@cloudflare/workers-oauth-provider";
 
-import { handleAuthorize } from "./auth";
+import { handleAuthorize, readBoundedForm } from "./auth";
 import { handleGarminRoutes } from "./garmin-routes";
 import {
   isSupportedScope,
@@ -90,19 +90,38 @@ function constrainRegistration({
   return undefined;
 }
 
-async function rejectUnsupportedTokenScopes(request: Request): Promise<Response | null> {
-  if (request.method !== "POST") return null;
+type CheckedTokenRequest = { request: Request } | { response: Response };
+
+async function checkTokenRequest(request: Request): Promise<CheckedTokenRequest> {
+  if (request.method !== "POST") return { request };
   if (!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) {
-    return null;
+    return { request };
   }
-  const scope = new URLSearchParams(
-    new TextDecoder().decode(await request.clone().arrayBuffer()),
-  ).get("scope");
-  if (!scope || scope.split(" ").every(isSupportedScope)) return null;
-  return Response.json(
-    { error: "invalid_scope", error_description: "The requested scope is not supported." },
-    { status: 400, headers: { "cache-control": "no-store" } },
-  );
+  const form = await readBoundedForm(request);
+  if (!form) {
+    return {
+      response: Response.json(
+        {
+          error: "invalid_request",
+          error_description: "The token request body is invalid or too large.",
+        },
+        { status: 400, headers: { "cache-control": "no-store" } },
+      ),
+    };
+  }
+  const scope = form.get("scope");
+  if (scope && !scope.split(" ").every(isSupportedScope)) {
+    return {
+      response: Response.json(
+        { error: "invalid_scope", error_description: "The requested scope is not supported." },
+        { status: 400, headers: { "cache-control": "no-store" } },
+      ),
+    };
+  }
+
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  return { request: new Request(request, { method: "POST", body: form, headers }) };
 }
 
 export function createAuthorizedWorker(
@@ -172,11 +191,13 @@ export function createAuthorizedWorker(
 
   return {
     async fetch(request, env, ctx): Promise<Response> {
+      let providerRequest: Request = request;
       if (new URL(request.url).pathname === "/token") {
-        const scopeError = await rejectUnsupportedTokenScopes(request);
-        if (scopeError) return scopeError;
+        const checked = await checkTokenRequest(request);
+        if ("response" in checked) return checked.response;
+        providerRequest = checked.request;
       }
-      return provider.fetch(request, env as AppEnv, ctx);
+      return provider.fetch(providerRequest, env as AppEnv, ctx);
     },
   };
 }

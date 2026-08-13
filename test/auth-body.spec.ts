@@ -1,17 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { FORM_LIMIT_BYTES, readBoundedForm } from "../src/auth";
-
-function streamedBody(chunks: Uint8Array[], cancel = vi.fn()): ReadableStream<Uint8Array> {
-  return new ReadableStream({
-    pull(controller) {
-      const chunk = chunks.shift();
-      if (chunk) controller.enqueue(chunk);
-      else controller.close();
-    },
-    cancel,
-  });
-}
+import { streamedBody } from "./helpers/streamed-body";
 
 describe("bounded form reader", () => {
   it("stops and cancels an oversized chunked body without Content-Length", async () => {

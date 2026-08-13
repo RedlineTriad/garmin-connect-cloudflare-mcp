@@ -2,6 +2,7 @@
  * Garmin endpoint knowledge and the OAuth exchange sequence are adapted from
  * the MIT-licensed garth and garmin-connect projects. See NOTICE.md.
  */
+import { readBoundedResponseBytes } from "./bounded-response";
 import { GarminSafeError } from "./garmin-errors";
 import type {
   GarminMfaContinuation,
@@ -144,13 +145,13 @@ async function oauthAuthorization(
 }
 
 async function boundedText(response: Response): Promise<string> {
-  const declared = Number(response.headers.get("content-length") ?? 0);
-  if (declared > MAX_UPSTREAM_BODY_BYTES) throw new GarminSafeError("malformed_response");
-  const bytes = await response.arrayBuffer();
-  if (bytes.byteLength > MAX_UPSTREAM_BODY_BYTES) {
+  const bytes = await readBoundedResponseBytes(response, MAX_UPSTREAM_BODY_BYTES);
+  if (!bytes) throw new GarminSafeError("malformed_response");
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
     throw new GarminSafeError("malformed_response");
   }
-  return new TextDecoder().decode(bytes);
 }
 
 function htmlValue(html: string, name: string): string | null {
