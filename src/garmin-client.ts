@@ -18,13 +18,23 @@ const SSO_SIGNIN = `${SSO_BASE}/signin`;
 const MFA_VERIFY = `${SSO_BASE}/verifyMFA/loginEnterMfaCode`;
 const MFA_REQUEST_CODE = `${SSO_BASE}/verifyMFA/mfaCode`;
 const OAUTH_BASE = "https://connectapi.garmin.com/oauth-service/oauth";
-const OAUTH_LOGIN_URL = "https://mobile.integration.garmin.com/gcm/android";
 const OAUTH_CONSUMER_URL = "https://thegarth.s3.amazonaws.com/oauth_consumer.json";
+const DI_TOKEN_URL = "https://diauth.garmin.com/di-oauth2-service/oauth/token";
+const DI_GRANT_TYPE = "https://connectapi.garmin.com/di-oauth2-service/oauth/grant/service_ticket";
+const DI_CLIENT_IDS = [
+  "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2",
+  "GARMIN_CONNECT_MOBILE_ANDROID_DI_2024Q4",
+  "GARMIN_CONNECT_MOBILE_ANDROID_DI",
+  "GARMIN_CONNECT_MOBILE_IOS_DI",
+] as const;
 const PROFILE_URL = "https://connectapi.garmin.com/userprofile-service/socialProfile";
 const API_ORIGIN = "https://connectapi.garmin.com";
 const USER_AGENT =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
 const OAUTH_USER_AGENT = "com.garmin.android.apps.connectmobile";
+const NATIVE_API_USER_AGENT = "GCM-Android-5.23";
+const NATIVE_X_GARMIN_USER_AGENT =
+  "com.garmin.android.apps.connectmobile/5.23; ; Google/sdk_gphone64_arm64/google; Android/33; Dalvik/2.1.0";
 const MAX_UPSTREAM_BODY_BYTES = 512 * 1_024;
 const DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -33,6 +43,47 @@ type Fetcher = typeof fetch;
 interface OAuthConsumer {
   key: string;
   secret: string;
+}
+
+function nativeHeaders(extra: HeadersInit = {}): Headers {
+  const headers = new Headers({
+    "user-agent": NATIVE_API_USER_AGENT,
+    "x-garmin-user-agent": NATIVE_X_GARMIN_USER_AGENT,
+    "x-garmin-paired-app-version": "10861",
+    "x-garmin-client-platform": "Android",
+    "x-app-ver": "10861",
+    "x-lang": "en",
+    "x-gcexperience": "GC5",
+    "accept-language": "en-US,en;q=0.9",
+  });
+  for (const [name, value] of new Headers(extra)) headers.set(name, value);
+  return headers;
+}
+
+function jwtPayload(token: string): Record<string, unknown> | null {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1]) return null;
+  try {
+    const header = JSON.parse(
+      atob(
+        parts[0]
+          .replaceAll("-", "+")
+          .replaceAll("_", "/")
+          .padEnd(Math.ceil(parts[0].length / 4) * 4, "="),
+      ),
+    ) as Record<string, unknown>;
+    if (header.alg === "none") return null;
+    return JSON.parse(
+      atob(
+        parts[1]
+          .replaceAll("-", "+")
+          .replaceAll("_", "/")
+          .padEnd(Math.ceil(parts[1].length / 4) * 4, "="),
+      ),
+    ) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 export interface GarminClientOptions {
@@ -232,6 +283,47 @@ function validOAuth2(value: unknown, now: number): GarminOAuth2Token {
   };
 }
 
+function validDiOAuth2(
+  value: unknown,
+  now: number,
+  previousRefreshToken?: string,
+): GarminOAuth2Token {
+  if (!value || typeof value !== "object") throw new GarminSafeError("malformed_response");
+  const token = value as Record<string, unknown>;
+  const accessToken = typeof token.access_token === "string" ? token.access_token : "";
+  const refreshToken =
+    typeof token.refresh_token === "string" ? token.refresh_token : (previousRefreshToken ?? "");
+  const payload = jwtPayload(accessToken);
+  const expiresIn = Number(token.expires_in);
+  const jwtExpiresAt = Number(payload?.exp) * 1_000;
+  const expiresAt =
+    Number.isSafeInteger(expiresIn) && expiresIn > 0
+      ? now + expiresIn * 1_000
+      : Number.isSafeInteger(jwtExpiresAt) && jwtExpiresAt > now
+        ? jwtExpiresAt
+        : 0;
+  const refreshExpiresIn = Number(token.refresh_token_expires_in);
+  if (
+    !accessToken ||
+    !refreshToken ||
+    (token.token_type !== undefined && `${token.token_type}`.toLowerCase() !== "bearer") ||
+    !expiresAt
+  ) {
+    throw new GarminSafeError("malformed_response");
+  }
+  return {
+    accessToken,
+    refreshToken,
+    tokenType: "Bearer",
+    scope: typeof token.scope === "string" ? token.scope : "",
+    expiresAt,
+    refreshExpiresAt:
+      Number.isSafeInteger(refreshExpiresIn) && refreshExpiresIn > 0
+        ? now + refreshExpiresIn * 1_000
+        : Number.MAX_SAFE_INTEGER,
+  };
+}
+
 export class GarminConnectClient {
   readonly fetcher: Fetcher;
   readonly now: () => number;
@@ -426,6 +518,100 @@ export class GarminConnectClient {
     await boundedText(response);
   }
 
+  private async exchangeServiceTicket(
+    ticket: string,
+    serviceUrl: string,
+  ): Promise<{ diClientId: string; oauth2: GarminOAuth2Token }> {
+    let lastStatus = 0;
+    for (const clientId of DI_CLIENT_IDS) {
+      const response = await this.request(DI_TOKEN_URL, {
+        method: "POST",
+        headers: nativeHeaders({
+          authorization: `Basic ${btoa(`${clientId}:`)}`,
+          accept: "application/json,text/html;q=0.9,*/*;q=0.8",
+          "content-type": "application/x-www-form-urlencoded",
+          "cache-control": "no-cache",
+        }),
+        body: new URLSearchParams({
+          client_id: clientId,
+          service_ticket: ticket,
+          grant_type: DI_GRANT_TYPE,
+          service_url: serviceUrl,
+        }),
+      });
+      lastStatus = response.status;
+      if (!response.ok) {
+        await response.body?.cancel();
+        continue;
+      }
+      let value: unknown;
+      try {
+        value = JSON.parse(await boundedText(response));
+      } catch (error) {
+        if (error instanceof GarminSafeError && error.code !== "malformed_response") throw error;
+        continue;
+      }
+      try {
+        const oauth2 = validDiOAuth2(value, this.now());
+        const tokenClientId = jwtPayload(oauth2.accessToken)?.client_id;
+        const diClientId =
+          typeof tokenClientId === "string" &&
+          DI_CLIENT_IDS.includes(tokenClientId as (typeof DI_CLIENT_IDS)[number])
+            ? tokenClientId
+            : clientId;
+        return { diClientId, oauth2 };
+      } catch (error) {
+        if (error instanceof GarminSafeError && error.code !== "malformed_response") throw error;
+      }
+    }
+    throw new GarminSafeError("protocol_changed", {
+      diagnosticCode: `GS-DI-${lastStatus || "M"}`,
+    });
+  }
+
+  private async refreshDi(record: GarminTokenRecord): Promise<GarminTokenRecord> {
+    const clientId = record.diClientId;
+    if (!clientId || !DI_CLIENT_IDS.includes(clientId as (typeof DI_CLIENT_IDS)[number])) {
+      throw new GarminSafeError("reauth_required");
+    }
+    const response = await this.request(DI_TOKEN_URL, {
+      method: "POST",
+      headers: nativeHeaders({
+        authorization: `Basic ${btoa(`${clientId}:`)}`,
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded",
+        "cache-control": "no-cache",
+      }),
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: clientId,
+        refresh_token: record.oauth2.refreshToken,
+      }),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status === 400 || response.status === 401 || response.status === 403) {
+        throw new GarminSafeError("reauth_required");
+      }
+      throw new GarminSafeError("upstream_unavailable");
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(await boundedText(response));
+    } catch (error) {
+      if (error instanceof GarminSafeError) throw error;
+      throw new GarminSafeError("malformed_response");
+    }
+    const oauth2 = validDiOAuth2(value, this.now(), record.oauth2.refreshToken);
+    const tokenClientId = jwtPayload(oauth2.accessToken)?.client_id;
+    const diClientId =
+      typeof tokenClientId === "string" &&
+      DI_CLIENT_IDS.includes(tokenClientId as (typeof DI_CLIENT_IDS)[number])
+        ? tokenClientId
+        : clientId;
+    return { ...record, updatedAt: this.now(), diClientId, oauth2 };
+  }
+
   private async consumer(): Promise<OAuthConsumer> {
     const response = await this.request(OAUTH_CONSUMER_URL, {
       headers: { accept: "application/json", "user-agent": OAUTH_USER_AGENT },
@@ -448,38 +634,6 @@ export class GarminConnectClient {
     }
     const object = value as Record<string, unknown>;
     return { key: object.consumer_key as string, secret: object.consumer_secret as string };
-  }
-
-  private async oauth1(ticket: string, consumer: OAuthConsumer): Promise<GarminOAuth1Token> {
-    const url = new URL(`${OAUTH_BASE}/preauthorized`);
-    url.search = new URLSearchParams({
-      ticket,
-      "login-url": OAUTH_LOGIN_URL,
-      "accepts-mfa-tokens": "true",
-    }).toString();
-    const authorization = await oauthAuthorization(
-      "GET",
-      url,
-      consumer,
-      undefined,
-      undefined,
-      Math.floor(this.now() / 1_000),
-      this.nonce(),
-    );
-    const response = await this.request(url, {
-      headers: { authorization, "user-agent": OAUTH_USER_AGENT },
-    });
-    if (!response.ok) {
-      throw new GarminSafeError("authentication_failed", {
-        diagnosticCode: `GS-S4-${response.status}`,
-      });
-    }
-    const value = new URLSearchParams(await boundedText(response));
-    const oauthToken = value.get("oauth_token");
-    const oauthTokenSecret = value.get("oauth_token_secret");
-    if (!oauthToken || !oauthTokenSecret) throw new GarminSafeError("malformed_response");
-    const mfaToken = value.get("mfa_token") ?? undefined;
-    return { oauthToken, oauthTokenSecret, ...(mfaToken ? { mfaToken } : {}) };
   }
 
   private async exchange(
@@ -522,14 +676,24 @@ export class GarminConnectClient {
     }
   }
 
-  private async verify(oauth2: GarminOAuth2Token): Promise<void> {
+  private async verify(oauth2: GarminOAuth2Token, di = false): Promise<void> {
     const response = await this.request(PROFILE_URL, {
-      headers: { authorization: `Bearer ${oauth2.accessToken}`, accept: "application/json" },
+      headers: di
+        ? nativeHeaders({
+            authorization: `Bearer ${oauth2.accessToken}`,
+            accept: "application/json",
+          })
+        : { authorization: `Bearer ${oauth2.accessToken}`, accept: "application/json" },
     });
     if (!response.ok) {
-      throw new GarminSafeError("authentication_failed", {
-        diagnosticCode: `GS-S6-${response.status}`,
-      });
+      throw new GarminSafeError(
+        di && (response.status === 401 || response.status === 403)
+          ? "protocol_changed"
+          : "authentication_failed",
+        {
+          diagnosticCode: `${di ? "GS-DI-V" : "GS-S6"}-${response.status}`,
+        },
+      );
     }
     try {
       const profile = JSON.parse(await boundedText(response)) as unknown;
@@ -541,15 +705,19 @@ export class GarminConnectClient {
   }
 
   private async completeLogin(ticket: string): Promise<GarminTokenRecord> {
-    const consumer = await this.consumer();
-    const oauth1 = await this.oauth1(ticket, consumer);
-    const oauth2 = await this.exchange(oauth1, consumer, true);
-    await this.verify(oauth2);
+    const { diClientId, oauth2 } = await this.exchangeServiceTicket(ticket, SSO_EMBED);
+    await this.verify(oauth2, true);
     const now = this.now();
-    return { schema: 1, owner: "owner", createdAt: now, updatedAt: now, oauth1, oauth2 };
+    return { schema: 1, owner: "owner", createdAt: now, updatedAt: now, diClientId, oauth2 };
   }
 
   async refresh(record: GarminTokenRecord): Promise<GarminTokenRecord> {
+    if (record.diClientId) {
+      const refreshed = await this.refreshDi(record);
+      await this.verify(refreshed.oauth2, true);
+      return refreshed;
+    }
+    if (!record.oauth1) throw new GarminSafeError("reauth_required");
     const consumer = await this.consumer();
     const oauth2 = await this.exchange(record.oauth1, consumer, false);
     await this.verify(oauth2);
@@ -562,7 +730,12 @@ export class GarminConnectClient {
       throw new GarminSafeError("upstream_unavailable");
     }
     return this.request(url, {
-      headers: { authorization: `Bearer ${record.oauth2.accessToken}`, accept: "application/json" },
+      headers: record.diClientId
+        ? nativeHeaders({
+            authorization: `Bearer ${record.oauth2.accessToken}`,
+            accept: "application/json",
+          })
+        : { authorization: `Bearer ${record.oauth2.accessToken}`, accept: "application/json" },
     });
   }
 }
@@ -573,7 +746,7 @@ export const GARMIN_ENDPOINTS = {
   mfaVerify: MFA_VERIFY,
   mfaRequestCode: MFA_REQUEST_CODE,
   consumer: OAUTH_CONSUMER_URL,
-  oauthPreauthorized: `${OAUTH_BASE}/preauthorized`,
   oauthExchange: `${OAUTH_BASE}/exchange/user/2.0`,
+  diToken: DI_TOKEN_URL,
   profile: PROFILE_URL,
 } as const;

@@ -69,6 +69,19 @@ function upstreamHtml(body: string, setCookie?: string): Response {
   return new Response(body, { headers });
 }
 
+function diAccessToken(): string {
+  return [
+    btoa(JSON.stringify({ alg: "HS256", typ: "JWT" })).replaceAll("=", ""),
+    btoa(
+      JSON.stringify({
+        client_id: "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2",
+        exp: 2_000_000_000,
+      }),
+    ).replaceAll("=", ""),
+    "signature",
+  ].join(".");
+}
+
 function tokenExchangeResponses(loginHtml: string): Response[] {
   return [
     upstreamHtml("embed", "GARMIN-SSO=initial-cookie-secret; Secure"),
@@ -77,16 +90,11 @@ function tokenExchangeResponses(loginHtml: string): Response[] {
       "SESSION=session-cookie-secret; Secure",
     ),
     upstreamHtml(loginHtml, "MFA=mfa-cookie-secret; Secure"),
-    Response.json({ consumer_key: "consumer-key", consumer_secret: "consumer-secret-canary" }),
-    new Response("oauth_token=oauth-one-canary&oauth_token_secret=oauth-one-secret-canary"),
     Response.json({
-      scope: "connect:all",
-      jti: "jti",
       token_type: "Bearer",
-      access_token: "access-token-canary",
-      refresh_token: "refresh-token-canary",
+      access_token: diAccessToken(),
+      refresh_token: "di-refresh-token-canary",
       expires_in: 3600,
-      refresh_token_expires_in: 7_776_000,
     }),
     Response.json({ displayName: "owner" }),
   ];
@@ -179,24 +187,22 @@ describe("owner Garmin linking surface", () => {
     const response = await submitLink(session, csrf, client);
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe("/garmin");
-    expect(fetchMock).toHaveBeenCalledTimes(7);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
     const signinBody = String(fetchMock.mock.calls[2]?.[1]?.body);
     expect(signinBody).toContain(`username=${encodeURIComponent(EMAIL)}`);
     expect(signinBody).toContain(`password=${encodeURIComponent(GARMIN_PASSWORD)}`);
-    const preauthorized = new URL(String(fetchMock.mock.calls[4]?.[0]));
-    expect(preauthorized.searchParams.get("ticket")).toBe("ST-ticket-canary");
-    expect(preauthorized.searchParams.get("login-url")).toBe(
-      "https://mobile.integration.garmin.com/gcm/android",
+    expect(String(fetchMock.mock.calls[3]?.[0])).toBe(
+      "https://diauth.garmin.com/di-oauth2-service/oauth/token",
     );
-    expect(preauthorized.searchParams.get("accepts-mfa-tokens")).toBe("true");
+    const exchangeBody = new URLSearchParams(String(fetchMock.mock.calls[3]?.[1]?.body));
+    expect(exchangeBody.get("service_ticket")).toBe("ST-ticket-canary");
+    expect(exchangeBody.get("service_url")).toBe("https://sso.garmin.com/sso/embed");
+    expect(exchangeBody.get("client_id")).toBe("GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2");
+    expect(new Headers(fetchMock.mock.calls[3]?.[1]?.headers).get("authorization")).toMatch(
+      /^Basic /,
+    );
     expect(new Headers(fetchMock.mock.calls[4]?.[1]?.headers).get("authorization")).toBe(
-      'OAuth oauth_consumer_key="consumer-key", oauth_nonce="fixed-nonce", oauth_signature="Xig3zwTEoroVRMPO8qjY6uJJGO0%3D", oauth_signature_method="HMAC-SHA1", oauth_timestamp="1700000000", oauth_version="1.0"',
-    );
-    expect(String(fetchMock.mock.calls[5]?.[1]?.body)).toContain(
-      "audience=GARMIN_CONNECT_MOBILE_ANDROID_DI",
-    );
-    expect(new Headers(fetchMock.mock.calls[5]?.[1]?.headers).get("authorization")).toBe(
-      'OAuth oauth_consumer_key="consumer-key", oauth_nonce="fixed-nonce", oauth_signature="hngmqciC0bxD5EQoqcmLE%2F3uhNQ%3D", oauth_signature_method="HMAC-SHA1", oauth_timestamp="1700000000", oauth_token="oauth-one-canary", oauth_version="1.0"',
+      `Bearer ${diAccessToken()}`,
     );
 
     const raw = (await env.GARMIN_KV.get(GARMIN_STORAGE_KEYS.tokens)) ?? "";
@@ -204,11 +210,8 @@ describe("owner Garmin linking surface", () => {
       EMAIL,
       GARMIN_PASSWORD,
       "ST-ticket-canary",
-      "consumer-secret-canary",
-      "oauth-one-canary",
-      "oauth-one-secret-canary",
-      "access-token-canary",
-      "refresh-token-canary",
+      diAccessToken(),
+      "di-refresh-token-canary",
     ]) {
       expect(raw).not.toContain(secret);
     }

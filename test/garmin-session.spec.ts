@@ -26,6 +26,26 @@ function tokens(accessToken: string, expiresAt = Date.now() + 60_000): GarminTok
   };
 }
 
+function diAccessToken(expiresAt: number): string {
+  return [
+    btoa(JSON.stringify({ alg: "HS256", typ: "JWT" })).replaceAll("=", ""),
+    btoa(
+      JSON.stringify({
+        client_id: "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2",
+        exp: Math.floor(expiresAt / 1_000),
+      }),
+    ).replaceAll("=", ""),
+    "signature",
+  ].join(".");
+}
+
+function diTokens(accessToken: string, expiresAt: number): GarminTokenRecord {
+  const record = tokens(accessToken, expiresAt);
+  delete record.oauth1;
+  record.diClientId = "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2";
+  return record;
+}
+
 describe("verified Garmin session facade", () => {
   it("refreshes once after a 401 and atomically persists the replacement pair", async () => {
     const memory = new MemoryKv();
@@ -166,6 +186,52 @@ describe("verified Garmin session facade", () => {
     expect(memory.puts).toBe(2);
     await expect(loadGarminTokens(namespace, KEY)).resolves.toMatchObject({
       oauth2: { accessToken: "real-refreshed-access", refreshToken: "real-refreshed-refresh" },
+    });
+  });
+
+  it("refreshes DI tokens directly without the retired OAuth1 consumer exchange", async () => {
+    const memory = new MemoryKv();
+    const namespace = memory.namespace();
+    await saveGarminTokens(
+      namespace,
+      KEY,
+      diTokens(diAccessToken(Date.now() - 60_000), Date.now() - 60_000),
+    );
+    const refreshedAccess = diAccessToken(Date.now() + 60 * 60_000);
+    const responses = [
+      Response.json({
+        access_token: refreshedAccess,
+        refresh_token: "replacement-di-refresh",
+        token_type: "Bearer",
+        expires_in: 3600,
+      }),
+      Response.json({ displayName: "owner" }),
+      Response.json({ value: "api-result" }),
+    ];
+    const calls: Array<[RequestInfo | URL, RequestInit | undefined]> = [];
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push([input, init]);
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected request");
+      return response;
+    }) as unknown as typeof fetch;
+
+    const response = await garminAuthenticatedGet(
+      { GARMIN_KV: namespace, GARMIN_TOKEN_ENCRYPTION_KEY: KEY },
+      "/userprofile-service/socialProfile",
+      new GarminConnectClient({ fetcher }),
+    );
+
+    await expect(response.json()).resolves.toEqual({ value: "api-result" });
+    expect(String(calls[0]?.[0])).toBe("https://diauth.garmin.com/di-oauth2-service/oauth/token");
+    const refreshBody = new URLSearchParams(String(calls[0]?.[1]?.body));
+    expect(refreshBody.get("grant_type")).toBe("refresh_token");
+    expect(refreshBody.get("refresh_token")).toBe("refresh");
+    expect(calls.some(([input]) => String(input).includes("oauth_consumer.json"))).toBe(false);
+    expect(new Headers(calls[1]?.[1]?.headers).get("x-garmin-client-platform")).toBe("Android");
+    await expect(loadGarminTokens(namespace, KEY)).resolves.toMatchObject({
+      diClientId: "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2",
+      oauth2: { accessToken: refreshedAccess, refreshToken: "replacement-di-refresh" },
     });
   });
 

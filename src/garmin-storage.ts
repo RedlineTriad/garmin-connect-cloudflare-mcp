@@ -26,7 +26,8 @@ export interface GarminTokenRecord {
   owner: "owner";
   createdAt: number;
   updatedAt: number;
-  oauth1: GarminOAuth1Token;
+  oauth1?: GarminOAuth1Token;
+  diClientId?: string;
   oauth2: GarminOAuth2Token;
 }
 
@@ -160,13 +161,17 @@ function parseEnvelope<T>(value: string | null): T | null {
 }
 
 function validTokenRecord(value: GarminTokenRecord): boolean {
+  const hasLegacyOAuth =
+    typeof value.oauth1?.oauthToken === "string" &&
+    typeof value.oauth1?.oauthTokenSecret === "string";
+  const hasDiOAuth =
+    typeof value.diClientId === "string" && /^[A-Z0-9_]{8,64}$/.test(value.diClientId);
   return (
     value.schema === 1 &&
     value.owner === OWNER_ID &&
     Number.isSafeInteger(value.createdAt) &&
     Number.isSafeInteger(value.updatedAt) &&
-    typeof value.oauth1?.oauthToken === "string" &&
-    typeof value.oauth1?.oauthTokenSecret === "string" &&
+    (hasLegacyOAuth || hasDiOAuth) &&
     typeof value.oauth2?.accessToken === "string" &&
     typeof value.oauth2?.refreshToken === "string" &&
     value.oauth2?.tokenType === "Bearer" &&

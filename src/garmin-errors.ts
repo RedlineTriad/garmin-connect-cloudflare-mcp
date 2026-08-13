@@ -7,6 +7,7 @@ export type GarminErrorCode =
   | "rate_limited"
   | "timeout"
   | "upstream_unavailable"
+  | "protocol_changed"
   | "malformed_response"
   | "invalid_input"
   | "not_found"
@@ -25,6 +26,7 @@ const SAFE_MESSAGES: Record<GarminErrorCode, string> = {
   rate_limited: "Garmin sign-in is temporarily limited. Please wait before trying again.",
   timeout: "Garmin did not respond in time.",
   upstream_unavailable: "Garmin is temporarily unavailable.",
+  protocol_changed: "Garmin sign-in protocol changed and this integration must be updated.",
   malformed_response: "Garmin returned an unexpected response.",
   invalid_input: "The Garmin tool input is invalid.",
   not_found: "Garmin could not find the requested data.",

@@ -23,6 +23,61 @@ const signinPage = html('<input name="_csrf" value="signin-csrf">');
 const embedPage = html("embed", { headers: { "set-cookie": "GARMIN-SSO=jar-secret; Secure" } });
 
 describe("Garmin protocol client safe failures", () => {
+  it("exchanges a widget service ticket through DI OAuth instead of retired OAuth1", async () => {
+    const accessToken = [
+      btoa(JSON.stringify({ alg: "HS256", typ: "JWT" })).replaceAll("=", ""),
+      btoa(
+        JSON.stringify({
+          client_id: "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2",
+          exp: 2_000_000_000,
+        }),
+      ).replaceAll("=", ""),
+      "signature",
+    ].join(".");
+    const calls: Array<[RequestInfo | URL, RequestInit | undefined]> = [];
+    const responses = [
+      embedPage.clone(),
+      signinPage.clone(),
+      html('<title>Success</title><a href="/sso/embed?ticket=ST-current-flow"></a>'),
+      Response.json({
+        access_token: accessToken,
+        refresh_token: "di-refresh-token",
+        token_type: "Bearer",
+        expires_in: 3600,
+      }),
+      Response.json({ displayName: "owner" }),
+    ];
+    const client = new GarminConnectClient({
+      fetcher: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push([input, init]);
+        const response = responses.shift();
+        if (!response) throw new Error("Unexpected request");
+        return response;
+      }) as unknown as typeof fetch,
+      now: () => 1_700_000_000_000,
+    });
+
+    await expect(
+      client.beginLogin("person@example.com", "password-canary", "state"),
+    ).resolves.toMatchObject({
+      kind: "linked",
+      tokens: {
+        diClientId: "GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2",
+        oauth2: { accessToken, refreshToken: "di-refresh-token" },
+      },
+    });
+    expect(String(calls[3]?.[0])).toBe("https://diauth.garmin.com/di-oauth2-service/oauth/token");
+    const body = new URLSearchParams(String(calls[3]?.[1]?.body));
+    expect(body.get("service_ticket")).toBe("ST-current-flow");
+    expect(body.get("service_url")).toBe("https://sso.garmin.com/sso/embed");
+    expect(body.get("grant_type")).toBe(
+      "https://connectapi.garmin.com/di-oauth2-service/oauth/grant/service_ticket",
+    );
+    expect(
+      calls.some(([input]) => String(input).includes("/oauth-service/oauth/preauthorized")),
+    ).toBe(false);
+  });
+
   it.each([
     [html("<title>Invalid credentials</title>"), "authentication_failed"],
     [html('<title>Account locked</title><script>var status="locked"</script>'), "account_locked"],
@@ -129,6 +184,6 @@ describe("Garmin protocol client safe failures", () => {
     ).rejects.toMatchObject({
       code: "upstream_unavailable",
     });
-    expect(GARMIN_ENDPOINTS.oauthPreauthorized).toContain("/oauth-service/oauth/preauthorized");
+    expect(GARMIN_ENDPOINTS.diToken).toContain("/di-oauth2-service/oauth/token");
   });
 });
