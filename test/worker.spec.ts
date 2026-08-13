@@ -1,8 +1,13 @@
-import { exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { createExecutionContext } from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
+import { describe, expect, it, vi } from "vitest";
 
-const MCP_URL = "https://example.com/mcp";
+import worker, { type AppEnv } from "../src/index";
+
+const BASE_URL = "https://example.com";
+const MCP_URL = `${BASE_URL}/mcp`;
 const PROTOCOL_VERSION = "2025-06-18";
+const OWNER_PASSWORD = "test-owner-password";
 
 interface JsonRpcResponse {
   id: number;
@@ -10,25 +15,179 @@ interface JsonRpcResponse {
   result: Record<string, unknown>;
 }
 
+interface TokenResponse {
+  access_token: string;
+  refresh_token: string;
+  scope: string;
+  resource: string;
+}
+
+function cookie(response: Response, name: string): string {
+  const match = response.headers.get("set-cookie")?.match(new RegExp(`${name}=([^;,]+)`));
+  if (!match?.[1]) throw new Error(`Response did not set ${name}`);
+  return `${name}=${match[1]}`;
+}
+
+function hidden(html: string, name: string): string {
+  const match = html.match(new RegExp(`name="${name}" value="([^"]+)"`));
+  if (!match?.[1]) throw new Error(`Page did not contain hidden field ${name}`);
+  return match[1];
+}
+
+async function sha256Base64Url(value: string): Promise<string> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
+  );
+  return btoa(String.fromCharCode(...digest))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
+
+async function registerPublicClient(): Promise<{ client_id: string; redirect_uri: string }> {
+  const redirectUri = `https://client.example/callback/${crypto.randomUUID()}`;
+  const response = await exports.default.fetch(
+    new Request(`${BASE_URL}/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        client_name: "Worker test client",
+        redirect_uris: [redirectUri],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+        scope: "garmin:read offline_access",
+      }),
+    }),
+  );
+  expect(response.status).toBe(201);
+  const client = (await response.json()) as { client_id: string };
+  return { client_id: client.client_id, redirect_uri: redirectUri };
+}
+
+async function authorizeClient(
+  options: {
+    scopes?: string;
+    tamperConsentCsrf?: boolean;
+  } = {},
+): Promise<{ clientId: string; code: string; redirectUri: string; verifier: string }> {
+  const client = await registerPublicClient();
+  const verifier = "test-verifier-that-is-at-least-forty-three-characters-long";
+  const challenge = await sha256Base64Url(verifier);
+  const authorize = new URL(`${BASE_URL}/authorize`);
+  authorize.searchParams.set("response_type", "code");
+  authorize.searchParams.set("client_id", client.client_id);
+  authorize.searchParams.set("redirect_uri", client.redirect_uri);
+  authorize.searchParams.set("scope", options.scopes ?? "garmin:read offline_access");
+  authorize.searchParams.set("state", "test-state");
+  authorize.searchParams.set("code_challenge", challenge);
+  authorize.searchParams.set("code_challenge_method", "S256");
+  authorize.searchParams.set("resource", MCP_URL);
+
+  const loginPage = await exports.default.fetch(authorize.toString());
+  expect(loginPage.status).toBe(200);
+  const loginHtml = await loginPage.text();
+  const loginCsrf = hidden(loginHtml, "csrf");
+  const loginCookie = cookie(loginPage, "garmin_login_csrf");
+
+  const login = await exports.default.fetch(
+    new Request(authorize, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: loginCookie,
+      },
+      body: new URLSearchParams({
+        action: "login",
+        csrf: loginCsrf,
+        password: OWNER_PASSWORD,
+      }),
+    }),
+  );
+  expect(login.status).toBe(303);
+  expect(login.headers.get("location")).toBe(`${authorize.pathname}${authorize.search}`);
+  const sessionCookie = cookie(login, "garmin_owner_session");
+
+  const consentPage = await exports.default.fetch(
+    new Request(authorize, { headers: { cookie: sessionCookie } }),
+  );
+  expect(consentPage.status).toBe(200);
+  const consentHtml = await consentPage.text();
+  expect(consentHtml).toContain("Authorize access");
+  const consentCsrf = hidden(consentHtml, "csrf");
+
+  const consent = await exports.default.fetch(
+    new Request(authorize, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: sessionCookie,
+      },
+      body: new URLSearchParams({
+        action: "consent",
+        csrf: options.tamperConsentCsrf ? `${consentCsrf}x` : consentCsrf,
+        decision: "approve",
+      }),
+    }),
+  );
+
+  if (options.tamperConsentCsrf) {
+    expect(consent.status).toBe(200);
+    expect(await consent.text()).toContain("could not be processed");
+    throw new Error("Consent intentionally stopped by CSRF test");
+  }
+
+  expect(consent.status).toBe(302);
+  const callback = new URL(consent.headers.get("location") ?? "");
+  expect(callback.origin + callback.pathname).toBe(client.redirect_uri);
+  expect(callback.searchParams.get("state")).toBe("test-state");
+  expect(callback.searchParams.get("iss")).toBe(BASE_URL);
+  const code = callback.searchParams.get("code");
+  if (!code) throw new Error("Authorization callback omitted code");
+  return {
+    clientId: client.client_id,
+    code,
+    redirectUri: client.redirect_uri,
+    verifier,
+  };
+}
+
+async function exchangeCode(
+  auth: Awaited<ReturnType<typeof authorizeClient>>,
+): Promise<TokenResponse> {
+  const response = await exports.default.fetch(
+    new Request(`${BASE_URL}/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: auth.clientId,
+        code: auth.code,
+        redirect_uri: auth.redirectUri,
+        code_verifier: auth.verifier,
+        resource: MCP_URL,
+      }),
+    }),
+  );
+  expect(response.status).toBe(200);
+  return (await response.json()) as TokenResponse;
+}
+
 async function readJsonRpcResponse(response: Response): Promise<JsonRpcResponse> {
   const contentType = response.headers.get("content-type");
-
   if (contentType?.includes("application/json")) {
     return (await response.json()) as JsonRpcResponse;
   }
-
   expect(contentType).toContain("text/event-stream");
-
   const dataLine = (await response.text()).split("\n").find((line) => line.startsWith("data: "));
-
-  if (!dataLine) {
-    throw new Error("MCP SSE response did not contain a data event");
-  }
-
+  if (!dataLine) throw new Error("MCP SSE response did not contain a data event");
   return JSON.parse(dataLine.slice("data: ".length)) as JsonRpcResponse;
 }
 
 async function postMcp(
+  accessToken: string,
   id: number,
   method: string,
   params: Record<string, unknown>,
@@ -38,82 +197,341 @@ async function postMcp(
       method: "POST",
       headers: {
         accept: "application/json, text/event-stream",
+        authorization: `Bearer ${accessToken}`,
         "content-type": "application/json",
         "mcp-protocol-version": PROTOCOL_VERSION,
       },
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
     }),
   );
-
-  return {
-    body: await readJsonRpcResponse(response),
-    response,
-  };
+  return { body: await readJsonRpcResponse(response), response };
 }
 
 describe("Garmin Cloud MCP worker", () => {
-  it("reports its health", async () => {
-    const response = await exports.default.fetch("https://example.com/health");
-
+  it("keeps health public", async () => {
+    const response = await exports.default.fetch(`${BASE_URL}/health`);
     expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toContain("application/json");
     await expect(response.json()).resolves.toEqual({ status: "ok" });
   });
 
-  it("initializes the MCP server", async () => {
-    const { body, response } = await postMcp(1, "initialize", {
+  it("publishes protected-resource and authorization-server metadata with CIMD", async () => {
+    const resource = await exports.default.fetch(
+      `${BASE_URL}/.well-known/oauth-protected-resource/mcp`,
+    );
+    await expect(resource.json()).resolves.toMatchObject({
+      resource: MCP_URL,
+      authorization_servers: [BASE_URL],
+      scopes_supported: ["garmin:read"],
+      bearer_methods_supported: ["header"],
+      resource_name: "Garmin Cloud MCP",
+    });
+
+    const server = await exports.default.fetch(
+      `${BASE_URL}/.well-known/oauth-authorization-server`,
+    );
+    await expect(server.json()).resolves.toMatchObject({
+      issuer: BASE_URL,
+      authorization_endpoint: `${BASE_URL}/authorize`,
+      token_endpoint: `${BASE_URL}/token`,
+      registration_endpoint: `${BASE_URL}/register`,
+      scopes_supported: ["garmin:read", "offline_access"],
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code", "refresh_token"],
+      code_challenge_methods_supported: ["S256"],
+      client_id_metadata_document_supported: true,
+    });
+  });
+
+  it("accepts CIMD public clients with none and S256 and rejects invalid CIMD clients", async () => {
+    const verifier = "cimd-verifier-that-is-at-least-forty-three-characters-long";
+    const challenge = await sha256Base64Url(verifier);
+    const clientId = "https://clients.example/chatgpt.json";
+    const redirectUri = "https://chatgpt.com/connector/oauth/test-callback";
+    const authorize = new URL(`${BASE_URL}/authorize`);
+    authorize.searchParams.set("response_type", "code");
+    authorize.searchParams.set("client_id", clientId);
+    authorize.searchParams.set("redirect_uri", redirectUri);
+    authorize.searchParams.set("scope", "garmin:read offline_access");
+    authorize.searchParams.set("code_challenge", challenge);
+    authorize.searchParams.set("code_challenge_method", "S256");
+    authorize.searchParams.set("resource", MCP_URL);
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = new Request(input);
+      expect(request.url).toBe(clientId);
+      return Response.json({
+        client_id: clientId,
+        client_name: "ChatGPT CIMD test",
+        redirect_uris: [redirectUri],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      });
+    });
+
+    const accepted = await exports.default.fetch(authorize.toString());
+    expect(accepted.status).toBe(200);
+    expect(await accepted.text()).toContain("Owner sign in");
+    expect(fetchMock).toHaveBeenCalled();
+
+    authorize.searchParams.delete("code_challenge");
+    authorize.searchParams.delete("code_challenge_method");
+    const missingPkce = await exports.default.fetch(new Request(authorize, { redirect: "manual" }));
+    expect(missingPkce.status).toBe(302);
+    expect(new URL(missingPkce.headers.get("location") ?? "").searchParams.get("error")).toBe(
+      "invalid_request",
+    );
+
+    fetchMock.mockImplementation(async () =>
+      Response.json({
+        client_id: clientId,
+        client_name: "Invalid confidential CIMD test",
+        redirect_uris: [redirectUri],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "client_secret_basic",
+      }),
+    );
+    const invalidAuthMethod = await exports.default.fetch(authorize.toString());
+    expect(invalidAuthMethod.status).toBe(400);
+    expect(await invalidAuthMethod.text()).toContain("client registration is invalid");
+    fetchMock.mockRestore();
+  });
+
+  it("fails closed with an actionable error when the owner secret is missing or short", async () => {
+    const client = await registerPublicClient();
+    const verifier = "missing-secret-verifier-that-is-at-least-forty-three-characters";
+    const authorize = new URL(`${BASE_URL}/authorize`);
+    authorize.searchParams.set("response_type", "code");
+    authorize.searchParams.set("client_id", client.client_id);
+    authorize.searchParams.set("redirect_uri", client.redirect_uri);
+    authorize.searchParams.set("scope", "garmin:read");
+    authorize.searchParams.set("code_challenge", await sha256Base64Url(verifier));
+    authorize.searchParams.set("code_challenge_method", "S256");
+    authorize.searchParams.set("resource", MCP_URL);
+
+    for (const ownerPassword of ["", "too-short"]) {
+      const response = await worker.fetch(
+        new Request(authorize),
+        { ...env, OWNER_PASSWORD: ownerPassword } as AppEnv,
+        createExecutionContext(),
+      );
+      expect(response.status).toBe(503);
+      expect(await response.text()).toContain("Owner authentication is not configured");
+    }
+  });
+
+  it("challenges every unauthenticated MCP operation with resource metadata", async () => {
+    for (const [id, method, params] of [
+      [1, "initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: {} }],
+      [2, "tools/list", {}],
+      [3, "tools/call", { name: "ping", arguments: {} }],
+    ] as const) {
+      const response = await exports.default.fetch(
+        new Request(MCP_URL, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+        }),
+      );
+      expect(response.status).toBe(401);
+      expect(response.headers.get("www-authenticate")).toBe(
+        `Bearer realm="OAuth", resource_metadata="${BASE_URL}/.well-known/oauth-protected-resource/mcp", scope="garmin:read"`,
+      );
+    }
+  });
+
+  it("keeps DCR as a constrained public-client compatibility fallback", async () => {
+    const client = await registerPublicClient();
+    expect(client.client_id).toBeTruthy();
+
+    for (const metadata of [
+      {
+        redirect_uris: ["https://client.example/callback"],
+        grant_types: ["implicit"],
+        response_types: ["token"],
+        token_endpoint_auth_method: "none",
+      },
+      {
+        redirect_uris: ["http://not-loopback.example/callback"],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      },
+      {
+        redirect_uris: ["https://client.example/callback#fragment"],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      },
+      {
+        redirect_uris: ["https://user:password@client.example/callback"],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      },
+    ] as const) {
+      const response = await exports.default.fetch(
+        new Request(`${BASE_URL}/register`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(metadata),
+        }),
+      );
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: "invalid_client_metadata" });
+    }
+  });
+
+  it("rejects plain PKCE, excess scopes, and the wrong resource", async () => {
+    const client = await registerPublicClient();
+    const base = new URL(`${BASE_URL}/authorize`);
+    base.searchParams.set("response_type", "code");
+    base.searchParams.set("client_id", client.client_id);
+    base.searchParams.set("redirect_uri", client.redirect_uri);
+    base.searchParams.set("state", "state");
+    base.searchParams.set("code_challenge", "plain-verifier");
+
+    for (const [method, scope, resource, error] of [
+      ["plain", "garmin:read", MCP_URL, "invalid_request"],
+      ["S256", "garmin:read admin", MCP_URL, "invalid_scope"],
+      ["S256", "garmin:read", `${BASE_URL}/other`, "invalid_target"],
+    ] as const) {
+      const authorize = new URL(base);
+      authorize.searchParams.set("code_challenge_method", method);
+      authorize.searchParams.set("scope", scope);
+      authorize.searchParams.set("resource", resource);
+      const response = await exports.default.fetch(new Request(authorize, { redirect: "manual" }));
+      expect(response.status).toBe(302);
+      expect(new URL(response.headers.get("location") ?? "").searchParams.get("error")).toBe(error);
+    }
+
+    const token = await exports.default.fetch(
+      new Request(`${BASE_URL}/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "refresh_token", scope: "garmin:read admin" }),
+      }),
+    );
+    expect(token.status).toBe(400);
+    await expect(token.json()).resolves.toMatchObject({ error: "invalid_scope" });
+  });
+
+  it("uses generic login errors, protects CSRF, and never leaks the owner secret", async () => {
+    const client = await registerPublicClient();
+    const verifier = "another-verifier-that-is-at-least-forty-three-characters";
+    const authorize = new URL(`${BASE_URL}/authorize`);
+    authorize.searchParams.set("response_type", "code");
+    authorize.searchParams.set("client_id", client.client_id);
+    authorize.searchParams.set("redirect_uri", client.redirect_uri);
+    authorize.searchParams.set("scope", "garmin:read offline_access");
+    authorize.searchParams.set("code_challenge", await sha256Base64Url(verifier));
+    authorize.searchParams.set("code_challenge_method", "S256");
+    authorize.searchParams.set("resource", MCP_URL);
+    const loginPage = await exports.default.fetch(authorize.toString());
+    const loginHtml = await loginPage.text();
+
+    const badLogin = await exports.default.fetch(
+      new Request(authorize, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: cookie(loginPage, "garmin_login_csrf"),
+        },
+        body: new URLSearchParams({
+          action: "login",
+          csrf: `${hidden(loginHtml, "csrf")}tampered`,
+          password: OWNER_PASSWORD,
+        }),
+      }),
+    );
+    const badLoginHtml = await badLogin.text();
+    expect(badLoginHtml).toContain("Unable to sign in.");
+    expect(badLoginHtml).not.toContain(OWNER_PASSWORD);
+
+    await expect(authorizeClient({ tamperConsentCsrf: true })).rejects.toThrow(
+      "Consent intentionally stopped by CSRF test",
+    );
+  });
+
+  it("issues and rotates refresh tokens and rejects a mismatched resource", async () => {
+    const auth = await authorizeClient();
+    const first = await exchangeCode(auth);
+    expect(first.scope).toBe("garmin:read offline_access");
+    expect(first.resource).toBe(MCP_URL);
+    expect(first.refresh_token).toBeTruthy();
+
+    const refresh = async (refreshToken: string, resource = MCP_URL): Promise<Response> =>
+      exports.default.fetch(
+        new Request(`${BASE_URL}/token`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            grant_type: "refresh_token",
+            client_id: auth.clientId,
+            refresh_token: refreshToken,
+            resource,
+          }),
+        }),
+      );
+
+    const rotatedResponse = await refresh(first.refresh_token);
+    expect(rotatedResponse.status).toBe(200);
+    const rotated = (await rotatedResponse.json()) as TokenResponse;
+    expect(rotated.refresh_token).not.toBe(first.refresh_token);
+    expect(rotated.access_token).not.toBe(first.access_token);
+
+    const secondRotationResponse = await refresh(rotated.refresh_token);
+    expect(secondRotationResponse.status).toBe(200);
+    const secondRotation = (await secondRotationResponse.json()) as TokenResponse;
+    expect(secondRotation.refresh_token).not.toBe(rotated.refresh_token);
+
+    const wrongResource = await refresh(secondRotation.refresh_token, `${BASE_URL}/other`);
+    expect(wrongResource.status).toBe(400);
+    await expect(wrongResource.json()).resolves.toMatchObject({ error: "invalid_target" });
+  });
+
+  it("serves only annotated ping over independent authenticated stateless requests", async () => {
+    const token = await exchangeCode(await authorizeClient());
+    const initialized = await postMcp(token.access_token, 1, "initialize", {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
       clientInfo: { name: "worker-test", version: "1.0.0" },
     });
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get("mcp-session-id")).toBeNull();
-    expect(body).toMatchObject({
-      jsonrpc: "2.0",
-      id: 1,
+    expect(initialized.response.status).toBe(200);
+    expect(initialized.response.headers.get("mcp-session-id")).toBeNull();
+    expect(initialized.body).toMatchObject({
       result: {
         protocolVersion: PROTOCOL_VERSION,
         serverInfo: { name: "garmin-cloud-mcp", version: "0.1.0" },
+        instructions: expect.stringContaining("read-only ping"),
       },
     });
-  });
 
-  it("lists and calls the harmless ping tool on independent requests", async () => {
-    const list = await postMcp(2, "tools/list", {});
-
-    expect(list.response.status).toBe(200);
+    const list = await postMcp(token.access_token, 2, "tools/list", {});
     expect(list.response.headers.get("mcp-session-id")).toBeNull();
     expect(list.body.result).toMatchObject({
       tools: [
         {
           name: "ping",
-          description: "Confirm that the Garmin Cloud MCP server is available",
-          inputSchema: { type: "object" },
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false,
+          },
         },
       ],
     });
 
-    const call = await postMcp(3, "tools/call", {
-      name: "ping",
-      arguments: {},
-    });
-
-    expect(call.response.status).toBe(200);
-    expect(call.response.headers.get("mcp-session-id")).toBeNull();
-    expect(call.body.result).toMatchObject({
-      content: [{ type: "text", text: "pong" }],
-    });
-
-    const secondCall = await postMcp(4, "tools/call", {
-      name: "ping",
-      arguments: {},
-    });
-
-    expect(secondCall.response.status).toBe(200);
-    expect(secondCall.response.headers.get("mcp-session-id")).toBeNull();
-    expect(secondCall.body.result).toMatchObject({
-      content: [{ type: "text", text: "pong" }],
-    });
+    for (const id of [3, 4]) {
+      const call = await postMcp(token.access_token, id, "tools/call", {
+        name: "ping",
+        arguments: {},
+      });
+      expect(call.response.status).toBe(200);
+      expect(call.response.headers.get("mcp-session-id")).toBeNull();
+      expect(call.body.result).toMatchObject({ content: [{ type: "text", text: "pong" }] });
+    }
   });
 });

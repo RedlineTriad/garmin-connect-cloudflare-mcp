@@ -5,6 +5,9 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
+      miniflare: {
+        bindings: { OWNER_PASSWORD: "test-owner-password" },
+      },
     }),
   ],
 });

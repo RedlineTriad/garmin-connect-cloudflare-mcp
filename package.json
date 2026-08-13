@@ -17,6 +17,7 @@
     "wrangler:dry-run": "wrangler deploy --dry-run --outdir dist/wrangler"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "0.10.3",
     "@modelcontextprotocol/server": "2.0.0",
     "agents": "0.20.1",
     "zod": "4.4.3"

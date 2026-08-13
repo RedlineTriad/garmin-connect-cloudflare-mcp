@@ -1,20 +1,35 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 
+import { createAuthorizedWorker } from "./oauth";
+export type { AppEnv } from "./oauth";
+
 const SERVER_NAME = "garmin-cloud-mcp";
 const SERVER_VERSION = "0.1.0";
 
 function createServer(): McpServer {
-  const server = new McpServer({
-    name: SERVER_NAME,
-    version: SERVER_VERSION,
-  });
+  const server = new McpServer(
+    {
+      name: SERVER_NAME,
+      version: SERVER_VERSION,
+    },
+    {
+      instructions:
+        "Use this server to read the owner's Garmin data after account linking is available. This authorization slice exposes only the read-only ping availability check.",
+    },
+  );
 
   server.registerTool(
     "ping",
     {
       description: "Confirm that the Garmin Cloud MCP server is available",
       inputSchema: {},
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     () => ({
       content: [{ type: "text" as const, text: "pong" }],
@@ -29,18 +44,4 @@ const handleMcp = createMcpHandler(createServer, {
   route: "/mcp",
 });
 
-export default {
-  async fetch(request, env, ctx): Promise<Response> {
-    const url = new URL(request.url);
-
-    if (request.method === "GET" && url.pathname === "/health") {
-      return Response.json({ status: "ok" });
-    }
-
-    if (url.pathname === "/mcp") {
-      return handleMcp(request, env, ctx);
-    }
-
-    return Response.json({ error: "Not found" }, { status: 404 });
-  },
-} satisfies ExportedHandler;
+export default createAuthorizedWorker(handleMcp);
