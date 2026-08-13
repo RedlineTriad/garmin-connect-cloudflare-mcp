@@ -5,19 +5,27 @@ import {
   fetchActivities,
   fetchActivity,
   fetchDailyHealth,
+  fetchHrv,
   fetchProfile,
   fetchSleep,
-  isIsoLocalDate,
+  fetchTrainingReadiness,
+  fetchTrainingStatus,
+  fetchVo2Max,
 } from "./garmin-api";
 import {
   ACTIVITY_ID_PATTERN,
   activitiesOutputSchema,
   activityOutputSchema,
   dailyHealthOutputSchema,
+  hrvOutputSchema,
+  localDateInputSchema,
   MAX_ACTIVITY_PAGE_SIZE,
   MAX_ACTIVITY_START,
   profileOutputSchema,
   sleepOutputSchema,
+  trainingReadinessOutputSchema,
+  trainingStatusOutputSchema,
+  vo2MaxOutputSchema,
 } from "./garmin-contracts";
 import { asGarminSafeError, GarminSafeError } from "./garmin-errors";
 import type { GarminSessionEnv } from "./garmin-session";
@@ -27,7 +35,7 @@ const SERVER_VERSION = "0.1.0";
 const MAX_TOOL_RESPONSE_BYTES = 64 * 1_024;
 
 export const SERVER_INSTRUCTIONS =
-  "Link the owner's Garmin account at /garmin before calling tools. Dates are ISO YYYY-MM-DD local calendar dates in the owner's Garmin timezone, not UTC instants. list_activities pagination uses a zero-based start offset and bounded page size; use get_activity for one activity, get_daily_health for daytime wellness, and get_sleep for sleep. Garmin Connect data comes from unofficial private endpoints and may be incomplete or change without notice. All tools are read-only; responses omit bulky GPS, chart, and sample arrays.";
+  "Link the owner's Garmin account at /garmin before calling tools. Dates are ISO YYYY-MM-DD local calendar dates in the owner's Garmin timezone. Use get_training_readiness for recovery score and factors, get_training_status for training load and status, get_hrv for overnight variability and baseline, and get_vo2_max for aerobic-capacity estimates. Use get_daily_health for daytime wellness, get_sleep for sleep, list_activities for recent summaries, and get_activity for one activity. Garmin data comes from unofficial private endpoints and may be incomplete or change without notice. All tools are read-only; bulky GPS, chart, and sample arrays are omitted.";
 
 const annotations = {
   readOnlyHint: true,
@@ -35,11 +43,6 @@ const annotations = {
   idempotentHint: true,
   openWorldHint: true,
 } as const;
-
-const localDateSchema = z
-  .string()
-  .describe("Garmin local calendar date in YYYY-MM-DD format")
-  .refine(isIsoLocalDate, "Date must be a real calendar date in YYYY-MM-DD format");
 
 function errorText(error: GarminSafeError): string {
   switch (error.code) {
@@ -59,7 +62,7 @@ function errorText(error: GarminSafeError): string {
     case "timeout":
       return "Garmin did not respond in time. Try again later.";
     case "response_too_large":
-      return "The normalized Garmin response exceeded the safe output limit. Request a smaller page.";
+      return "The normalized Garmin response exceeded the safe output limit. For activities, request a smaller page; for a single-date tool, try another date or a more concise tool.";
     default:
       return error.message;
   }
@@ -155,7 +158,7 @@ export function createGarminMcpServer(env: GarminSessionEnv): McpServer {
     {
       description:
         "Get available steps, heart-rate, stress, body-battery, intensity, and respiration totals for one Garmin local date",
-      inputSchema: z.object({ date: localDateSchema }),
+      inputSchema: localDateInputSchema,
       outputSchema: dailyHealthOutputSchema,
       annotations,
     },
@@ -167,11 +170,59 @@ export function createGarminMcpServer(env: GarminSessionEnv): McpServer {
     {
       description:
         "Get a bounded sleep summary, stage durations, scores, SpO2, stress, and respiration for one Garmin local date",
-      inputSchema: z.object({ date: localDateSchema }),
+      inputSchema: localDateInputSchema,
       outputSchema: sleepOutputSchema,
       annotations,
     },
     ({ date: localDate }) => safeCall(() => fetchSleep(env, localDate)),
+  );
+
+  server.registerTool(
+    "get_training_readiness",
+    {
+      description:
+        "Get capped Garmin training-readiness snapshots with recovery, sleep, load, HRV, and stress factors for one local date",
+      inputSchema: localDateInputSchema,
+      outputSchema: trainingReadinessOutputSchema,
+      annotations,
+    },
+    ({ date }) => safeCall(() => fetchTrainingReadiness(env, date)),
+  );
+
+  server.registerTool(
+    "get_training_status",
+    {
+      description:
+        "Get Garmin training status, acute/chronic load, workload ratio, and load focus for one local date",
+      inputSchema: localDateInputSchema,
+      outputSchema: trainingStatusOutputSchema,
+      annotations,
+    },
+    ({ date }) => safeCall(() => fetchTrainingStatus(env, date)),
+  );
+
+  server.registerTool(
+    "get_hrv",
+    {
+      description:
+        "Get Garmin overnight HRV summary, status, and personal baseline without raw samples for one local date",
+      inputSchema: localDateInputSchema,
+      outputSchema: hrvOutputSchema,
+      annotations,
+    },
+    ({ date }) => safeCall(() => fetchHrv(env, date)),
+  );
+
+  server.registerTool(
+    "get_vo2_max",
+    {
+      description:
+        "Get available generic and cycling Garmin VO2 max and fitness-age estimates for one local date",
+      inputSchema: localDateInputSchema,
+      outputSchema: vo2MaxOutputSchema,
+      annotations,
+    },
+    ({ date }) => safeCall(() => fetchVo2Max(env, date)),
   );
 
   return server;

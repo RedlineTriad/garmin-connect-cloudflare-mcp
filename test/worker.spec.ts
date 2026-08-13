@@ -537,7 +537,7 @@ describe("Garmin Cloud MCP worker", () => {
     await expect(wrongResource.json()).resolves.toMatchObject({ error: "invalid_target" });
   });
 
-  it("serves the five annotated Garmin read tools across independent stateless requests", async () => {
+  it("serves the nine annotated Garmin read tools across independent stateless requests", async () => {
     const token = await exchangeCode(await authorizeClient());
     const initialized = await postMcp(token.access_token, 1, "initialize", {
       protocolVersion: PROTOCOL_VERSION,
@@ -550,9 +550,13 @@ describe("Garmin Cloud MCP worker", () => {
       result: {
         protocolVersion: PROTOCOL_VERSION,
         serverInfo: { name: "garmin-cloud-mcp", version: "0.1.0" },
-        instructions: expect.stringMatching(/\/garmin.*local.*pagination.*unofficial/is),
+        instructions: expect.stringMatching(/\/garmin.*local.*training_readiness.*unofficial/is),
       },
     });
+    const instructions = initialized.body.result.instructions as string;
+    expect(instructions.slice(0, 512)).toMatch(
+      /get_training_readiness.*get_training_status.*get_hrv.*get_vo2_max/is,
+    );
 
     const list = await postMcp(token.access_token, 2, "tools/list", {});
     expect(list.response.headers.get("mcp-session-id")).toBeNull();
@@ -563,6 +567,10 @@ describe("Garmin Cloud MCP worker", () => {
       "get_activity",
       "get_daily_health",
       "get_sleep",
+      "get_training_readiness",
+      "get_training_status",
+      "get_hrv",
+      "get_vo2_max",
     ]);
     for (const tool of tools) {
       expect(tool).toMatchObject({
@@ -594,6 +602,10 @@ describe("Garmin Cloud MCP worker", () => {
       { calendarDate: "2026-08-12", totalSteps: 10_000 },
       { displayName: "owner" },
       { dailySleepDTO: { sleepTimeSeconds: 28_800 } },
+      [{ calendarDate: "2026-08-12", score: 72 }],
+      { mostRecentTrainingStatus: { latestTrainingStatusData: {} } },
+      { hrvSummary: { calendarDate: "2026-08-12", weeklyAvg: 52 } },
+      [{ generic: { calendarDate: "2026-08-12", vo2MaxValue: 53 } }],
     ];
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
       if (upstream.length === 0) throw new Error("Unexpected Garmin request");
@@ -605,6 +617,10 @@ describe("Garmin Cloud MCP worker", () => {
       ["get_activity", { activityId: "42" }],
       ["get_daily_health", { date: "2026-08-12" }],
       ["get_sleep", { date: "2026-08-12" }],
+      ["get_training_readiness", { date: "2026-08-12" }],
+      ["get_training_status", { date: "2026-08-12" }],
+      ["get_hrv", { date: "2026-08-12" }],
+      ["get_vo2_max", { date: "2026-08-12" }],
     ] as const;
     for (const [index, [name, arguments_]] of calls.entries()) {
       const call = await postMcp(token.access_token, index + 3, "tools/call", {
@@ -621,7 +637,7 @@ describe("Garmin Cloud MCP worker", () => {
         structuredContent: expect.any(Object),
       });
     }
-    expect(fetchMock).toHaveBeenCalledTimes(7);
+    expect(fetchMock).toHaveBeenCalledTimes(11);
     expect(upstream).toHaveLength(0);
 
     upstream.push([]);
@@ -641,6 +657,7 @@ describe("Garmin Cloud MCP worker", () => {
       [12, "list_activities", { limit: 51 }],
       [13, "get_activity", { activityId: "0" }],
       [14, "get_daily_health", { date: "2026-02-30" }],
+      [15, "get_training_readiness", { date: "2026-02-30" }],
     ] as const) {
       const invalidInput = await postMcp(token.access_token, id, "tools/call", {
         name,
@@ -668,8 +685,23 @@ describe("Garmin Cloud MCP worker", () => {
       content: [{ type: "text", text: expect.stringContaining("safe output limit") }],
     });
 
+    upstream.push([{ feedbackShort: "x".repeat(100_000) }]);
+    const oversizedReadiness = await postMcp(token.access_token, 21, "tools/call", {
+      name: "get_training_readiness",
+      arguments: { date: "2026-08-12" },
+    });
+    expect(oversizedReadiness.body.result).toMatchObject({
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: expect.stringMatching(/safe output limit.*another date/is),
+        },
+      ],
+    });
+
     await env.GARMIN_KV.delete("garmin:owner:tokens");
-    const notLinked = await postMcp(token.access_token, 21, "tools/call", {
+    const notLinked = await postMcp(token.access_token, 22, "tools/call", {
       name: "get_profile",
       arguments: {},
     });
@@ -678,11 +710,11 @@ describe("Garmin Cloud MCP worker", () => {
       content: [{ type: "text", text: expect.stringContaining("Open /garmin") }],
     });
 
-    const invalid = await postMcp(token.access_token, 22, "tools/call", {
+    const invalid = await postMcp(token.access_token, 23, "tools/call", {
       name: "get_activity",
       arguments: { activityId: "../../token-canary" },
     });
     expect(JSON.stringify(invalid.body)).not.toContain("garmin-access");
-    expect(fetchMock).toHaveBeenCalledTimes(9);
+    expect(fetchMock).toHaveBeenCalledTimes(14);
   });
 });

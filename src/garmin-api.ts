@@ -5,14 +5,21 @@ import {
   MAX_ACTIVITY_PAGE_SIZE,
   MAX_ACTIVITY_SPLITS,
   MAX_ACTIVITY_START,
+  MAX_TRAINING_READINESS_SNAPSHOTS,
   MAX_UPSTREAM_JSON_BYTES,
+  isIsoLocalDate,
   type GarminActivitiesPage,
   type GarminActivityDetail,
   type GarminActivitySplit,
   type GarminActivitySummary,
   type GarminDailyHealth,
+  type GarminHrv,
   type GarminProfile,
   type GarminSleepSummary,
+  type GarminTrainingReadiness,
+  type GarminTrainingStatus,
+  type GarminVo2Max,
+  type GarminVo2MaxEstimate,
 } from "./garmin-contracts";
 import { GarminSafeError } from "./garmin-errors";
 import { garminAuthenticatedGet, type GarminSessionEnv } from "./garmin-session";
@@ -40,28 +47,23 @@ function nullableNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function objectOrEmpty(value: unknown): Record<string, unknown> {
+function nullableBoolean(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+function coerceObjectOrEmpty(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
 }
 
-function scoreValue(scores: Record<string, unknown>, key: string): number | null {
-  return nullableNumber(objectOrEmpty(scores[key]).value);
+function requireObjectIfPresent(value: unknown): Record<string, unknown> {
+  if (value === null || value === undefined) return {};
+  return objectRoot(value);
 }
 
-export function isIsoLocalDate(value: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return false;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const parsed = new Date(Date.UTC(year, month - 1, day));
-  return (
-    parsed.getUTCFullYear() === year &&
-    parsed.getUTCMonth() === month - 1 &&
-    parsed.getUTCDate() === day
-  );
+function scoreValue(scores: Record<string, unknown>, key: string): number | null {
+  return nullableNumber(coerceObjectOrEmpty(scores[key]).value);
 }
 
 function safeActivityId(value: unknown): string | null {
@@ -264,8 +266,8 @@ export async function fetchSleep(
   );
   const root = objectRoot(await boundedJson(response));
   const sleep = objectRoot(root.dailySleepDTO);
-  const scores = objectOrEmpty(sleep.sleepScores);
-  const overall = objectOrEmpty(scores.overall);
+  const scores = coerceObjectOrEmpty(sleep.sleepScores);
+  const overall = coerceObjectOrEmpty(scores.overall);
   return {
     date,
     sleepStartLocal: nullableNumber(sleep.sleepStartTimestampLocal),
@@ -295,5 +297,164 @@ export async function fetchSleep(
     averageRespiration: nullableNumber(sleep.averageRespirationValue),
     highestRespiration: nullableNumber(sleep.highestRespirationValue),
     lowestRespiration: nullableNumber(sleep.lowestRespirationValue),
+  };
+}
+
+function normalizeTrainingReadinessReading(
+  value: unknown,
+): GarminTrainingReadiness["readings"][number] | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const reading = value as Record<string, unknown>;
+  return {
+    calendarDate: nullableString(reading.calendarDate),
+    timestamp: nullableString(reading.timestamp),
+    timestampLocal: nullableString(reading.timestampLocal),
+    score: nullableNumber(reading.score),
+    level: nullableString(reading.level),
+    feedback: nullableString(reading.feedbackShort),
+    sleepScore: nullableNumber(reading.sleepScore),
+    recoveryTimeMinutes: nullableNumber(reading.recoveryTime),
+    acuteLoad: nullableNumber(reading.acuteLoad),
+    hrvWeeklyAverageMs: nullableNumber(reading.hrvWeeklyAverage),
+    factors: {
+      sleepPercent: nullableNumber(reading.sleepScoreFactorPercent),
+      recoveryTimePercent: nullableNumber(reading.recoveryTimeFactorPercent),
+      acuteLoadPercent: nullableNumber(reading.acwrFactorPercent),
+      hrvPercent: nullableNumber(reading.hrvFactorPercent),
+      stressHistoryPercent: nullableNumber(reading.stressHistoryFactorPercent),
+    },
+    inputContext: nullableString(reading.inputContext),
+  };
+}
+
+export async function fetchTrainingReadiness(
+  env: GarminSessionEnv,
+  date: string,
+  client = new GarminConnectClient(),
+): Promise<GarminTrainingReadiness> {
+  if (!isIsoLocalDate(date)) throw new GarminSafeError("invalid_input");
+  const response = await garminAuthenticatedGet(
+    env,
+    `/metrics-service/metrics/trainingreadiness/${date}`,
+    client,
+  );
+  const root = await boundedJson(response);
+  const snapshots = Array.isArray(root) ? root : [objectRoot(root)];
+  const readings = snapshots
+    .slice(0, MAX_TRAINING_READINESS_SNAPSHOTS)
+    .map(normalizeTrainingReadinessReading)
+    .filter((reading): reading is GarminTrainingReadiness["readings"][number] => reading !== null);
+  return { date, readings };
+}
+
+function selectPreferredTrainingRecord(value: unknown, date: string): Record<string, unknown> {
+  const records = Object.values(requireObjectIfPresent(value))
+    .map((entry) => coerceObjectOrEmpty(entry))
+    .filter((entry) => Object.keys(entry).length > 0);
+  return (
+    records.find((entry) => entry.calendarDate === date && entry.primaryTrainingDevice === true) ??
+    records.find((entry) => entry.calendarDate === date) ??
+    records.find((entry) => entry.primaryTrainingDevice === true) ??
+    records[0] ??
+    {}
+  );
+}
+
+export async function fetchTrainingStatus(
+  env: GarminSessionEnv,
+  date: string,
+  client = new GarminConnectClient(),
+): Promise<GarminTrainingStatus> {
+  if (!isIsoLocalDate(date)) throw new GarminSafeError("invalid_input");
+  const response = await garminAuthenticatedGet(
+    env,
+    `/metrics-service/metrics/trainingstatus/aggregated/${date}`,
+    client,
+  );
+  const root = objectRoot(await boundedJson(response));
+  const recentStatus = requireObjectIfPresent(root.mostRecentTrainingStatus);
+  const status = selectPreferredTrainingRecord(recentStatus.latestTrainingStatusData, date);
+  const load = requireObjectIfPresent(status.acuteTrainingLoadDTO);
+  const recentBalance = requireObjectIfPresent(root.mostRecentTrainingLoadBalance);
+  const focus = selectPreferredTrainingRecord(recentBalance.metricsTrainingLoadBalanceDTOMap, date);
+  return {
+    date,
+    calendarDate: nullableString(status.calendarDate),
+    sport: nullableString(status.sport),
+    subSport: nullableString(status.subSport),
+    status: nullableString(status.trainingStatusFeedbackPhrase),
+    statusCode: nullableNumber(status.trainingStatus),
+    trainingPaused: nullableBoolean(status.trainingPaused),
+    acuteLoad: nullableNumber(load.dailyTrainingLoadAcute),
+    chronicLoad: nullableNumber(load.dailyTrainingLoadChronic),
+    acuteChronicRatio: nullableNumber(load.dailyAcuteChronicWorkloadRatio),
+    loadStatus: nullableString(load.acwrStatus),
+    loadFocus: {
+      calendarDate: nullableString(focus.calendarDate),
+      feedback: nullableString(focus.trainingBalanceFeedbackPhrase),
+      anaerobic: nullableNumber(focus.monthlyLoadAnaerobic),
+      aerobicHigh: nullableNumber(focus.monthlyLoadAerobicHigh),
+      aerobicLow: nullableNumber(focus.monthlyLoadAerobicLow),
+    },
+  };
+}
+
+export async function fetchHrv(
+  env: GarminSessionEnv,
+  date: string,
+  client = new GarminConnectClient(),
+): Promise<GarminHrv> {
+  if (!isIsoLocalDate(date)) throw new GarminSafeError("invalid_input");
+  const response = await garminAuthenticatedGet(env, `/hrv-service/hrv/${date}`, client);
+  const root = response.status === 204 ? {} : objectRoot(await boundedJson(response));
+  const summary = requireObjectIfPresent(root.hrvSummary);
+  const baseline = requireObjectIfPresent(summary.baseline);
+  return {
+    date,
+    calendarDate: nullableString(summary.calendarDate),
+    weeklyAverageMs: nullableNumber(summary.weeklyAvg),
+    lastNightAverageMs: nullableNumber(summary.lastNight ?? summary.lastNightAvg),
+    lastNightFiveMinuteHighMs: nullableNumber(summary.lastNight5MinHigh),
+    status: nullableString(summary.status),
+    feedback: nullableString(summary.feedbackPhrase),
+    baseline: {
+      lowUpperMs: nullableNumber(baseline.lowUpper),
+      balancedLowMs: nullableNumber(baseline.balancedLow),
+      balancedUpperMs: nullableNumber(baseline.balancedUpper),
+    },
+  };
+}
+
+function normalizeVo2MaxEstimate(value: unknown): GarminVo2MaxEstimate {
+  const estimate = requireObjectIfPresent(value);
+  return {
+    calendarDate: nullableString(estimate.calendarDate),
+    value: nullableNumber(estimate.vo2MaxValue),
+    preciseValue: nullableNumber(estimate.vo2MaxPreciseValue),
+    fitnessAge: nullableNumber(estimate.fitnessAge),
+  };
+}
+
+export async function fetchVo2Max(
+  env: GarminSessionEnv,
+  date: string,
+  client = new GarminConnectClient(),
+): Promise<GarminVo2Max> {
+  if (!isIsoLocalDate(date)) throw new GarminSafeError("invalid_input");
+  const response = await garminAuthenticatedGet(
+    env,
+    `/metrics-service/metrics/maxmet/daily/${date}/${date}`,
+    client,
+  );
+  const root = await boundedJson(response);
+  if (!Array.isArray(root)) throw new GarminSafeError("malformed_response");
+  const entry = root.find(
+    (value): value is Record<string, unknown> =>
+      value !== null && typeof value === "object" && !Array.isArray(value),
+  );
+  return {
+    date,
+    generic: normalizeVo2MaxEstimate(entry?.generic),
+    cycling: normalizeVo2MaxEstimate(entry?.cycling),
   };
 }

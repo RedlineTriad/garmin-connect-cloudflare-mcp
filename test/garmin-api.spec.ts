@@ -6,10 +6,15 @@ import {
   fetchDailyHealth,
   fetchProfile,
   fetchSleep,
+  fetchHrv,
+  fetchTrainingReadiness,
+  fetchTrainingStatus,
+  fetchVo2Max,
   boundedJson,
   MAX_UPSTREAM_JSON_BYTES,
 } from "../src/garmin-api";
 import { GarminConnectClient } from "../src/garmin-client";
+import { MAX_TRAINING_READINESS_SNAPSHOTS } from "../src/garmin-contracts";
 import { saveGarminTokens, type GarminTokenRecord } from "../src/garmin-storage";
 import { MemoryKv } from "./helpers/memory-kv";
 
@@ -445,6 +450,307 @@ describe("Garmin read API", () => {
     await expect(fetchSleep(malformed.env, "2026-08-12", malformed.client)).rejects.toMatchObject({
       code: "malformed_response",
     });
+  });
+
+  it("gets capped readiness snapshots from the verified single-date endpoint", async () => {
+    const fixture = await fixtureClient(
+      Array.from({ length: MAX_TRAINING_READINESS_SNAPSHOTS + 2 }, (_, index) => ({
+        calendarDate: "2026-08-13",
+        timestamp: `2026-08-13T0${index}:00:00.0`,
+        timestampLocal: `2026-08-13T0${index + 1}:00:00.0`,
+        score: index === 0 ? 72 : index,
+        level: index === 0 ? "HIGH" : "LOW",
+        feedbackShort: "READY",
+        sleepScore: 84,
+        recoveryTime: 125,
+        acuteLoad: 314.5,
+        hrvWeeklyAverage: 52,
+        sleepScoreFactorPercent: 85,
+        recoveryTimeFactorPercent: 90,
+        acwrFactorPercent: 80,
+        hrvFactorPercent: 75,
+        stressHistoryFactorPercent: 70,
+        inputContext: "AFTER_WAKEUP_RESET",
+        feedbackLong: "must-not-pass-through",
+        userProfilePK: 123456,
+      })),
+    );
+
+    const result = await fetchTrainingReadiness(fixture.env, "2026-08-13", fixture.client);
+    expect(result.readings).toHaveLength(MAX_TRAINING_READINESS_SNAPSHOTS);
+    expect(result.readings[0]).toEqual({
+      calendarDate: "2026-08-13",
+      timestamp: "2026-08-13T00:00:00.0",
+      timestampLocal: "2026-08-13T01:00:00.0",
+      score: 72,
+      level: "HIGH",
+      feedback: "READY",
+      sleepScore: 84,
+      recoveryTimeMinutes: 125,
+      acuteLoad: 314.5,
+      hrvWeeklyAverageMs: 52,
+      factors: {
+        sleepPercent: 85,
+        recoveryTimePercent: 90,
+        acuteLoadPercent: 80,
+        hrvPercent: 75,
+        stressHistoryPercent: 70,
+      },
+      inputContext: "AFTER_WAKEUP_RESET",
+    });
+    expect(JSON.stringify(result)).not.toMatch(/must-not-pass-through|userProfilePK/);
+    expect(String(vi.mocked(fixture.fetcher).mock.calls[0]?.[0])).toBe(
+      "https://connectapi.garmin.com/metrics-service/metrics/trainingreadiness/2026-08-13",
+    );
+  });
+
+  it("accepts a single readiness snapshot object from supported firmware", async () => {
+    const fixture = await fixtureClient({
+      calendarDate: "2026-08-13",
+      score: 72,
+      level: "HIGH",
+      inputContext: "AFTER_WAKEUP_RESET",
+    });
+
+    await expect(
+      fetchTrainingReadiness(fixture.env, "2026-08-13", fixture.client),
+    ).resolves.toMatchObject({
+      date: "2026-08-13",
+      readings: [
+        {
+          calendarDate: "2026-08-13",
+          score: 72,
+          level: "HIGH",
+          inputContext: "AFTER_WAKEUP_RESET",
+        },
+      ],
+    });
+  });
+
+  it("normalizes the primary training-status and load-focus entries", async () => {
+    const fixture = await fixtureClient({
+      mostRecentTrainingStatus: {
+        latestTrainingStatusData: {
+          secondary: { calendarDate: "2026-08-12", primaryTrainingDevice: false },
+          primary: {
+            calendarDate: "2026-08-13",
+            primaryTrainingDevice: true,
+            sport: "RUNNING",
+            subSport: "GENERIC",
+            trainingStatusFeedbackPhrase: "PRODUCTIVE_2",
+            trainingStatus: 2,
+            trainingPaused: false,
+            acuteTrainingLoadDTO: {
+              dailyTrainingLoadAcute: 268,
+              dailyTrainingLoadChronic: 240,
+              dailyAcuteChronicWorkloadRatio: 1.1,
+              acwrStatus: "OPTIMAL",
+              acwrStatusFeedback: "must-not-pass-through",
+            },
+          },
+        },
+      },
+      mostRecentTrainingLoadBalance: {
+        metricsTrainingLoadBalanceDTOMap: {
+          primary: {
+            calendarDate: "2026-08-13",
+            primaryTrainingDevice: true,
+            trainingBalanceFeedbackPhrase: "BALANCED",
+            monthlyLoadAnaerobic: 28.39,
+            monthlyLoadAerobicHigh: 576.51,
+            monthlyLoadAerobicLow: 323.86,
+            monthlyLoadAnaerobicTargetMin: 109,
+          },
+        },
+      },
+      recordedDevices: [{ deviceName: "must-not-pass-through" }],
+    });
+
+    await expect(fetchTrainingStatus(fixture.env, "2026-08-13", fixture.client)).resolves.toEqual({
+      date: "2026-08-13",
+      calendarDate: "2026-08-13",
+      sport: "RUNNING",
+      subSport: "GENERIC",
+      status: "PRODUCTIVE_2",
+      statusCode: 2,
+      trainingPaused: false,
+      acuteLoad: 268,
+      chronicLoad: 240,
+      acuteChronicRatio: 1.1,
+      loadStatus: "OPTIMAL",
+      loadFocus: {
+        calendarDate: "2026-08-13",
+        feedback: "BALANCED",
+        anaerobic: 28.39,
+        aerobicHigh: 576.51,
+        aerobicLow: 323.86,
+      },
+    });
+    expect(String(vi.mocked(fixture.fetcher).mock.calls[0]?.[0])).toBe(
+      "https://connectapi.garmin.com/metrics-service/metrics/trainingstatus/aggregated/2026-08-13",
+    );
+  });
+
+  it("gets HRV summary and baseline while omitting raw readings", async () => {
+    const fixture = await fixtureClient({
+      hrvSummary: {
+        calendarDate: "2026-08-13",
+        weeklyAvg: 48.5,
+        lastNight: 52,
+        lastNight5MinHigh: 71,
+        status: "BALANCED",
+        feedbackPhrase: "BALANCED_1",
+        baseline: { lowUpper: 42, balancedLow: 43, balancedUpper: 58, markerValue: 0.5 },
+      },
+      hrvReadings: Array.from({ length: 20_000 }, () => ({ value: "sample-canary" })),
+    });
+
+    const result = await fetchHrv(fixture.env, "2026-08-13", fixture.client);
+    expect(result).toEqual({
+      date: "2026-08-13",
+      calendarDate: "2026-08-13",
+      weeklyAverageMs: 48.5,
+      lastNightAverageMs: 52,
+      lastNightFiveMinuteHighMs: 71,
+      status: "BALANCED",
+      feedback: "BALANCED_1",
+      baseline: { lowUpperMs: 42, balancedLowMs: 43, balancedUpperMs: 58 },
+    });
+    expect(JSON.stringify(result)).not.toContain("sample-canary");
+    expect(String(vi.mocked(fixture.fetcher).mock.calls[0]?.[0])).toBe(
+      "https://connectapi.garmin.com/hrv-service/hrv/2026-08-13",
+    );
+  });
+
+  it("uses explicit nulls when supported recovery metrics are absent", async () => {
+    const readinessFixture = await fixtureClient([{}]);
+    const readiness = await fetchTrainingReadiness(
+      readinessFixture.env,
+      "2026-08-13",
+      readinessFixture.client,
+    );
+    expect(readiness.readings[0]).toEqual({
+      calendarDate: null,
+      timestamp: null,
+      timestampLocal: null,
+      score: null,
+      level: null,
+      feedback: null,
+      sleepScore: null,
+      recoveryTimeMinutes: null,
+      acuteLoad: null,
+      hrvWeeklyAverageMs: null,
+      factors: {
+        sleepPercent: null,
+        recoveryTimePercent: null,
+        acuteLoadPercent: null,
+        hrvPercent: null,
+        stressHistoryPercent: null,
+      },
+      inputContext: null,
+    });
+
+    const statusFixture = await fixtureClient({ futureField: true });
+    const status = await fetchTrainingStatus(statusFixture.env, "2026-08-13", statusFixture.client);
+    expect(status.calendarDate).toBeNull();
+    expect(status.loadFocus).toEqual({
+      calendarDate: null,
+      feedback: null,
+      anaerobic: null,
+      aerobicHigh: null,
+      aerobicLow: null,
+    });
+
+    const hrvFixture = await fixtureClient({ futureField: true });
+    const hrv = await fetchHrv(hrvFixture.env, "2026-08-13", hrvFixture.client);
+    expect(hrv.baseline).toEqual({ lowUpperMs: null, balancedLowMs: null, balancedUpperMs: null });
+    expect(hrv.weeklyAverageMs).toBeNull();
+
+    const vo2Fixture = await fixtureClient([{}]);
+    const vo2 = await fetchVo2Max(vo2Fixture.env, "2026-08-13", vo2Fixture.client);
+    expect(vo2.generic).toEqual({
+      calendarDate: null,
+      value: null,
+      preciseValue: null,
+      fitnessAge: null,
+    });
+    expect(vo2.cycling).toEqual(vo2.generic);
+  });
+
+  it("treats an HRV 204 as available date with no metrics", async () => {
+    const fixture = await fixtureClientWith(
+      vi.fn(async () => new Response(null, { status: 204 })) as unknown as typeof fetch,
+    );
+    await expect(fetchHrv(fixture.env, "2026-08-13", fixture.client)).resolves.toEqual({
+      date: "2026-08-13",
+      calendarDate: null,
+      weeklyAverageMs: null,
+      lastNightAverageMs: null,
+      lastNightFiveMinuteHighMs: null,
+      status: null,
+      feedback: null,
+      baseline: { lowUpperMs: null, balancedLowMs: null, balancedUpperMs: null },
+    });
+  });
+
+  it("gets generic and cycling VO2 max estimates from the verified repeated-date endpoint", async () => {
+    const fixture = await fixtureClient([
+      {
+        generic: {
+          calendarDate: "2026-08-13",
+          vo2MaxValue: 53,
+          vo2MaxPreciseValue: 53.2,
+          fitnessAge: 37,
+          fitnessAgeDescription: "must-not-pass-through",
+        },
+        cycling: {
+          calendarDate: "2026-08-12",
+          vo2MaxValue: 51,
+          vo2MaxPreciseValue: 51.4,
+          fitnessAge: null,
+        },
+        userId: 123456,
+      },
+    ]);
+
+    await expect(fetchVo2Max(fixture.env, "2026-08-13", fixture.client)).resolves.toEqual({
+      date: "2026-08-13",
+      generic: { calendarDate: "2026-08-13", value: 53, preciseValue: 53.2, fitnessAge: 37 },
+      cycling: { calendarDate: "2026-08-12", value: 51, preciseValue: 51.4, fitnessAge: null },
+    });
+    expect(String(vi.mocked(fixture.fetcher).mock.calls[0]?.[0])).toBe(
+      "https://connectapi.garmin.com/metrics-service/metrics/maxmet/daily/2026-08-13/2026-08-13",
+    );
+  });
+
+  it("rejects invalid recovery dates and malformed endpoint roots before leaking upstream shapes", async () => {
+    const invalid = await fixtureClient();
+    for (const operation of [fetchTrainingReadiness, fetchTrainingStatus, fetchHrv, fetchVo2Max]) {
+      await expect(operation(invalid.env, "2026-02-30", invalid.client)).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+    }
+    expect(invalid.fetcher).not.toHaveBeenCalled();
+
+    const malformedReadiness = await fixtureClient("not an object or array");
+    await expect(
+      fetchTrainingReadiness(malformedReadiness.env, "2026-08-13", malformedReadiness.client),
+    ).rejects.toMatchObject({ code: "malformed_response" });
+
+    const malformedStatus = await fixtureClient([]);
+    await expect(
+      fetchTrainingStatus(malformedStatus.env, "2026-08-13", malformedStatus.client),
+    ).rejects.toMatchObject({ code: "malformed_response" });
+
+    const malformedHrv = await fixtureClient({ hrvSummary: [] });
+    await expect(
+      fetchHrv(malformedHrv.env, "2026-08-13", malformedHrv.client),
+    ).rejects.toMatchObject({ code: "malformed_response" });
+
+    const malformedVo2Max = await fixtureClient({ not: "an array" });
+    await expect(
+      fetchVo2Max(malformedVo2Max.env, "2026-08-13", malformedVo2Max.client),
+    ).rejects.toMatchObject({ code: "malformed_response" });
   });
 
   it("reads JSON incrementally when content length is absent or dishonest", async () => {

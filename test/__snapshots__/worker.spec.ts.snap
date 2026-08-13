@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Garmin Cloud MCP worker > serves the five annotated Garmin read tools across independent stateless requests 1`] = `
+exports[`Garmin Cloud MCP worker > serves the nine annotated Garmin read tools across independent stateless requests 1`] = `
 {
   "get_activity": {
     "inputSchema": {
@@ -321,6 +321,7 @@ exports[`Garmin Cloud MCP worker > serves the five annotated Garmin read tools a
   "get_daily_health": {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "properties": {
         "date": {
           "description": "Garmin local calendar date in YYYY-MM-DD format",
@@ -542,6 +543,153 @@ exports[`Garmin Cloud MCP worker > serves the five annotated Garmin read tools a
       "type": "object",
     },
   },
+  "get_hrv": {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Garmin local calendar date in YYYY-MM-DD format",
+          "type": "string",
+        },
+      },
+      "required": [
+        "date",
+      ],
+      "type": "object",
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "baseline": {
+              "additionalProperties": false,
+              "properties": {
+                "balancedLowMs": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "balancedUpperMs": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "lowUpperMs": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+              },
+              "required": [
+                "lowUpperMs",
+                "balancedLowMs",
+                "balancedUpperMs",
+              ],
+              "type": "object",
+            },
+            "calendarDate": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "date": {
+              "description": "Garmin local calendar date in YYYY-MM-DD format",
+              "type": "string",
+            },
+            "feedback": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "lastNightAverageMs": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "lastNightFiveMinuteHighMs": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "status": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "weeklyAverageMs": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+          },
+          "required": [
+            "date",
+            "calendarDate",
+            "weeklyAverageMs",
+            "lastNightAverageMs",
+            "lastNightFiveMinuteHighMs",
+            "status",
+            "feedback",
+            "baseline",
+          ],
+          "type": "object",
+        },
+      },
+      "required": [
+        "data",
+      ],
+      "type": "object",
+    },
+  },
   "get_profile": {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -625,6 +773,7 @@ exports[`Garmin Cloud MCP worker > serves the five annotated Garmin read tools a
   "get_sleep": {
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "properties": {
         "date": {
           "description": "Garmin local calendar date in YYYY-MM-DD format",
@@ -920,6 +1069,601 @@ exports[`Garmin Cloud MCP worker > serves the five annotated Garmin read tools a
             "averageRespiration",
             "highestRespiration",
             "lowestRespiration",
+          ],
+          "type": "object",
+        },
+      },
+      "required": [
+        "data",
+      ],
+      "type": "object",
+    },
+  },
+  "get_training_readiness": {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Garmin local calendar date in YYYY-MM-DD format",
+          "type": "string",
+        },
+      },
+      "required": [
+        "date",
+      ],
+      "type": "object",
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "date": {
+              "description": "Garmin local calendar date in YYYY-MM-DD format",
+              "type": "string",
+            },
+            "readings": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "acuteLoad": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "calendarDate": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "factors": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "acuteLoadPercent": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "hrvPercent": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "recoveryTimePercent": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "sleepPercent": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "stressHistoryPercent": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                    },
+                    "required": [
+                      "sleepPercent",
+                      "recoveryTimePercent",
+                      "acuteLoadPercent",
+                      "hrvPercent",
+                      "stressHistoryPercent",
+                    ],
+                    "type": "object",
+                  },
+                  "feedback": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "hrvWeeklyAverageMs": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "inputContext": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "level": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "recoveryTimeMinutes": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "score": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "sleepScore": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "timestamp": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "timestampLocal": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                },
+                "required": [
+                  "calendarDate",
+                  "timestamp",
+                  "timestampLocal",
+                  "score",
+                  "level",
+                  "feedback",
+                  "sleepScore",
+                  "recoveryTimeMinutes",
+                  "acuteLoad",
+                  "hrvWeeklyAverageMs",
+                  "factors",
+                  "inputContext",
+                ],
+                "type": "object",
+              },
+              "maxItems": 8,
+              "type": "array",
+            },
+          },
+          "required": [
+            "date",
+            "readings",
+          ],
+          "type": "object",
+        },
+      },
+      "required": [
+        "data",
+      ],
+      "type": "object",
+    },
+  },
+  "get_training_status": {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Garmin local calendar date in YYYY-MM-DD format",
+          "type": "string",
+        },
+      },
+      "required": [
+        "date",
+      ],
+      "type": "object",
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "acuteChronicRatio": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "acuteLoad": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "calendarDate": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "chronicLoad": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "date": {
+              "description": "Garmin local calendar date in YYYY-MM-DD format",
+              "type": "string",
+            },
+            "loadFocus": {
+              "additionalProperties": false,
+              "properties": {
+                "aerobicHigh": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "aerobicLow": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "anaerobic": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "calendarDate": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "feedback": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+              },
+              "required": [
+                "calendarDate",
+                "feedback",
+                "anaerobic",
+                "aerobicHigh",
+                "aerobicLow",
+              ],
+              "type": "object",
+            },
+            "loadStatus": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "sport": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "status": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "statusCode": {
+              "anyOf": [
+                {
+                  "type": "number",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "subSport": {
+              "anyOf": [
+                {
+                  "type": "string",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "trainingPaused": {
+              "anyOf": [
+                {
+                  "type": "boolean",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+          },
+          "required": [
+            "date",
+            "calendarDate",
+            "sport",
+            "subSport",
+            "status",
+            "statusCode",
+            "trainingPaused",
+            "acuteLoad",
+            "chronicLoad",
+            "acuteChronicRatio",
+            "loadStatus",
+            "loadFocus",
+          ],
+          "type": "object",
+        },
+      },
+      "required": [
+        "data",
+      ],
+      "type": "object",
+    },
+  },
+  "get_vo2_max": {
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Garmin local calendar date in YYYY-MM-DD format",
+          "type": "string",
+        },
+      },
+      "required": [
+        "date",
+      ],
+      "type": "object",
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "cycling": {
+              "additionalProperties": false,
+              "properties": {
+                "calendarDate": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "fitnessAge": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "preciseValue": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+              },
+              "required": [
+                "calendarDate",
+                "value",
+                "preciseValue",
+                "fitnessAge",
+              ],
+              "type": "object",
+            },
+            "date": {
+              "description": "Garmin local calendar date in YYYY-MM-DD format",
+              "type": "string",
+            },
+            "generic": {
+              "additionalProperties": false,
+              "properties": {
+                "calendarDate": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "fitnessAge": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "preciseValue": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+              },
+              "required": [
+                "calendarDate",
+                "value",
+                "preciseValue",
+                "fitnessAge",
+              ],
+              "type": "object",
+            },
+          },
+          "required": [
+            "date",
+            "generic",
+            "cycling",
           ],
           "type": "object",
         },

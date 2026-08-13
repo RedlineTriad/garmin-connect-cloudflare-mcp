@@ -4,8 +4,13 @@ import {
   activitiesOutputSchema,
   activityOutputSchema,
   dailyHealthOutputSchema,
+  hrvOutputSchema,
+  localDateInputSchema,
   profileOutputSchema,
   sleepOutputSchema,
+  trainingReadinessOutputSchema,
+  trainingStatusOutputSchema,
+  vo2MaxOutputSchema,
 } from "../src/garmin-contracts";
 
 describe("Garmin MCP output contracts", () => {
@@ -83,5 +88,68 @@ describe("Garmin MCP output contracts", () => {
         data: { date: "2026-08-12", stages: {}, scores: {}, totalSleepSeconds: undefined },
       }).success,
     ).toBe(false);
+  });
+
+  it("shares one exact real-local-date input contract across recovery tools", () => {
+    expect(localDateInputSchema.safeParse({ date: "2026-08-13" }).success).toBe(true);
+    expect(localDateInputSchema.safeParse({ date: "2026-02-30" }).success).toBe(false);
+    expect(localDateInputSchema.safeParse({ date: "2026-08-13", extra: true }).success).toBe(false);
+  });
+
+  it("requires the stable training and recovery result allowlists", () => {
+    expect(
+      trainingReadinessOutputSchema.safeParse({
+        data: { date: "2026-08-13", readings: [] },
+      }).success,
+    ).toBe(true);
+    expect(
+      trainingReadinessOutputSchema.safeParse({
+        data: { date: "2026-08-13", readings: [], upstreamExtra: true },
+      }).success,
+    ).toBe(false);
+    expect(
+      trainingStatusOutputSchema.safeParse({
+        data: {
+          date: "2026-08-13",
+          calendarDate: null,
+          sport: null,
+          subSport: null,
+          status: null,
+          statusCode: null,
+          trainingPaused: null,
+          acuteLoad: null,
+          chronicLoad: null,
+          acuteChronicRatio: null,
+          loadStatus: null,
+          loadFocus: {
+            calendarDate: null,
+            feedback: null,
+            anaerobic: null,
+            aerobicHigh: null,
+            aerobicLow: null,
+          },
+        },
+      }).success,
+    ).toBe(true);
+    expect(hrvOutputSchema.safeParse({ data: { date: "2026-08-13" } }).success).toBe(false);
+    expect(
+      vo2MaxOutputSchema.safeParse({
+        data: {
+          date: "2026-08-13",
+          generic: {
+            calendarDate: null,
+            value: null,
+            preciseValue: null,
+            fitnessAge: null,
+          },
+          cycling: {
+            calendarDate: null,
+            value: null,
+            preciseValue: null,
+            fitnessAge: null,
+          },
+        },
+      }).success,
+    ).toBe(true);
   });
 });

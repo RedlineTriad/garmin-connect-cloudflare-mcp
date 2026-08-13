@@ -1,7 +1,7 @@
 # Garmin Cloud MCP
 
 A personal, stateless [Model Context Protocol](https://modelcontextprotocol.io/) server for
-Cloudflare Workers. The protected MCP endpoint exposes five bounded, read-only tools for one
+Cloudflare Workers. The protected MCP endpoint exposes nine bounded, read-only tools for one
 securely linked personal Garmin Connect account.
 
 The MCP endpoint uses Cloudflare's `createMcpHandler()` with a fresh MCP server for every request.
@@ -16,13 +16,23 @@ All returned values are normalized into stable JSON shapes and also rendered as 
 Unavailable scalar metrics are `null`; fields Garmin adds later are omitted. GPS polylines, charts,
 raw health/sleep samples, and other bulky arrays are never passed through.
 
-| Tool               | Purpose                                                             | Input and bounds                                                                   |
-| ------------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `get_profile`      | Concise owner profile                                               | No input                                                                           |
-| `list_activities`  | Newest-first activity summaries                                     | `start` defaults to `0` (maximum `10000`); `limit` defaults to `20` (maximum `50`) |
-| `get_activity`     | One activity summary with at most 20 basic splits                   | Positive Garmin activity ID as a decimal string                                    |
-| `get_daily_health` | Steps, heart rate, stress, body battery, intensity, and respiration | One real `YYYY-MM-DD` local Garmin calendar date                                   |
-| `get_sleep`        | Sleep total, stages, scores, SpO2, stress, and respiration          | One real `YYYY-MM-DD` local Garmin calendar date                                   |
+| Tool                     | Purpose                                                             | Input and bounds                                                                   |
+| ------------------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `get_profile`            | Concise owner profile                                               | No input                                                                           |
+| `list_activities`        | Newest-first activity summaries                                     | `start` defaults to `0` (maximum `10000`); `limit` defaults to `20` (maximum `50`) |
+| `get_activity`           | One activity summary with at most 20 basic splits                   | Positive Garmin activity ID as a decimal string                                    |
+| `get_daily_health`       | Steps, heart rate, stress, body battery, intensity, and respiration | One real `YYYY-MM-DD` local Garmin calendar date                                   |
+| `get_sleep`              | Sleep total, stages, scores, SpO2, stress, and respiration          | One real `YYYY-MM-DD` local Garmin calendar date                                   |
+| `get_training_readiness` | Recovery score and bounded sleep, load, HRV, and stress factors     | One real `YYYY-MM-DD` local Garmin calendar date; at most 8 snapshots              |
+| `get_training_status`    | Training status, acute/chronic load, workload ratio, and load focus | One real `YYYY-MM-DD` local Garmin calendar date                                   |
+| `get_hrv`                | Overnight HRV summary, status, and personal baseline                | One real `YYYY-MM-DD` local Garmin calendar date; no raw readings                  |
+| `get_vo2_max`            | Generic and cycling VO2 max and fitness-age estimates               | One real `YYYY-MM-DD` local Garmin calendar date                                   |
+
+The training/recovery category deliberately has four non-overlapping, single-date tools: readiness
+explains immediate recovery factors, status describes training load, HRV describes overnight
+variability against a personal baseline, and VO2 max reports aerobic-capacity estimates. The
+single-date contracts keep calls bounded and match the current endpoint division verified against
+[`python-garminconnect` commit `414b540`](https://github.com/cyberjunky/python-garminconnect/tree/414b54023a31259232744bb67f00a2aa71065e09).
 
 Examples:
 
@@ -31,13 +41,21 @@ Examples:
 { "name": "get_activity", "arguments": { "activityId": "1234567890" } }
 { "name": "get_daily_health", "arguments": { "date": "2026-08-12" } }
 { "name": "get_sleep", "arguments": { "date": "2026-08-12" } }
+{ "name": "get_training_readiness", "arguments": { "date": "2026-08-12" } }
+{ "name": "get_training_status", "arguments": { "date": "2026-08-12" } }
+{ "name": "get_hrv", "arguments": { "date": "2026-08-12" } }
+{ "name": "get_vo2_max", "arguments": { "date": "2026-08-12" } }
 ```
 
 Each normalized result is capped at 64 KiB. Garmin's upstream JSON is capped at 2 MiB before
 normalization; responses above either limit fail safely. Activity list results are capped to the
-requested page and activity splits to 20. This service sends requests to Garmin Connect and stores
-encrypted Garmin authorization tokens in Cloudflare KV. It does not retain Garmin response data or
-MCP transport/session state.
+requested page, activity splits to 20, and training-readiness snapshots to 8. This service sends
+the requested dates to Garmin Connect and stores encrypted Garmin authorization tokens in
+Cloudflare KV. It does not retain Garmin response data or MCP transport/session state. Training
+readiness, training status, HRV, and VO2 max are sensitive health and fitness data returned to the
+authorized MCP client. Raw HRV readings, device identifiers/details, user/profile identifiers,
+long-form feedback prose, and other unlisted upstream fields are omitted; concise Garmin feedback
+keys are retained where they explain a normalized metric.
 
 ## Authorization
 
@@ -182,7 +200,7 @@ local Vite URL. Garmin account linking and ChatGPT app creation remain interacti
 4. Request `garmin:read offline_access`. `offline_access` is required for ChatGPT to retain access
    by refreshing expired access tokens.
 5. Complete the owner-password sign-in, review the explicit consent page, authorize, and let ChatGPT
-   scan the five read-only tools.
+   scan the nine read-only tools.
 
 The `/register` DCR endpoint remains advertised for older MCP clients that cannot use CIMD. It is a
 compatibility fallback, not the registration option to select in ChatGPT. DCR accepts only supported
@@ -211,7 +229,9 @@ is returned. The suite also covers discovery, CIMD advertisement, DCR constraint
 resource rejection, login and consent CSRF, bearer challenges, refresh rotation, secret leakage,
 public health, streamed body bounds, encrypted storage, concurrent one-time MFA, Garmin failure
 mapping, endpoint contracts, response normalization and bounds, and atomic Garmin token refresh
-persistence.
+persistence. Training/recovery coverage also fixes the upstream URL contracts, rejects malformed
+roots and invalid dates, verifies strict normalized allowlists and explicit nulls, caps readiness
+snapshots, and excludes raw HRV samples and device/profile identifiers.
 
 After deployment, open `https://YOUR_WORKER_HOST/garmin` and link the Garmin account before using
 the tools. If Garmin authorization expires, use the same page to unlink/relink. For code updates,
