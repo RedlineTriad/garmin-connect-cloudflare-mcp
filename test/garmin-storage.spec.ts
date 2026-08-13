@@ -50,7 +50,10 @@ describe("encrypted Garmin KV state", () => {
 
   it("rejects tampering, the wrong context, and unsupported key versions", async () => {
     const envelope = await sealGarminState({ secret: "canary" }, KEY, "record-a");
-    const tampered = { ...envelope, ciphertext: `${envelope.ciphertext.slice(0, -1)}A` };
+    const tampered = {
+      ...envelope,
+      ciphertext: `${envelope.ciphertext[0] === "A" ? "B" : "A"}${envelope.ciphertext.slice(1)}`,
+    };
     await expect(openGarminState(tampered, KEY, "record-a")).rejects.toMatchObject({
       code: "storage_unavailable",
     });
