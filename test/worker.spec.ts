@@ -243,9 +243,10 @@ describe("Garmin Cloud MCP worker", () => {
       originTimestamp: "2026-12-20T18:30:00",
       destinationLocation: "Paris",
       destinationTimezone: "+01:00",
-      destinationTimestamp: "2026-12-21T07:30:00",
+      destinationTimestamp: "2026-12-21T07:30:00.123",
     };
     const trip = { startDate: "2026-12-20", endDate: "2026-12-30", flights: [flight] };
+    const serialized = { ...flight, originTimestamp: "2026-12-20T18:30:00.00" };
     const rows = [
       {
         ...trip,
@@ -262,7 +263,11 @@ describe("Garmin Cloud MCP worker", () => {
       if (pathname.endsWith("/all")) return Response.json(rows);
       if (init?.method === "POST") {
         expect(pathname).toBe("/jetlag-service/jetlag/trip");
-        expect(JSON.parse(String(init.body))).toEqual({ ...trip, userId: 55 });
+        expect(JSON.parse(String(init.body))).toEqual({
+          ...trip,
+          flights: [serialized],
+          userId: 55,
+        });
         return Response.json({ tripId: 9 });
       }
       if (init?.method === "PUT") {
@@ -271,7 +276,7 @@ describe("Garmin Cloud MCP worker", () => {
           ...trip,
           tripId: 9,
           userId: 55,
-          flights: [{ ...flight, flightId: 10, tripId: 9 }],
+          flights: [{ ...serialized, flightId: 10, tripId: 9 }],
         });
         return new Response(null, { status: 204 });
       }

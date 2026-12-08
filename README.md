@@ -63,7 +63,8 @@ The native tools require a linked Garmin account. Use `list_jet_lag_trips` to re
 `create_jet_lag_trip` and `replace_jet_lag_trip` take Garmin's start and end dates
 and full flight list. For each flight supply origin and destination locations,
 local timestamps (such as `2026-12-20T18:30:00`), and numeric UTC offsets valid at
-each location at the time of travel. On replacement, include the existing `flightId`
+each location at the time of travel. The Worker adds `.00` to whole-second timestamps
+and preserves supplied fractions. On replacement, include the existing `flightId`
 for each retained flight. `delete_jet_lag_trip` takes the Garmin `tripId`.
 After a create, list trips to verify the returned ID and flights. If a write times
 out, check the list before retrying.
