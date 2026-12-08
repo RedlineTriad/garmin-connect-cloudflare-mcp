@@ -136,7 +136,16 @@ describe("owner Garmin linking surface", () => {
   it("requires the existing owner session and CSRF and sends security headers", async () => {
     const page = await exports.default.fetch(`${BASE_URL}/garmin`);
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain("Owner sign in");
+    const html = await page.text();
+    expect(html).toContain("Owner sign in");
+    expect(html).toContain("<label>Owner password");
+    const styleNonce = html.match(/<style nonce="([^"]+)">/)?.[1];
+    expect(styleNonce).toBeTruthy();
+    expect(page.headers.get("content-security-policy")).toContain(
+      `style-src 'nonce-${styleNonce}'`,
+    );
+    expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(page.headers.get("content-security-policy")).toContain("form-action 'self'");
     expect(page.headers.get("cache-control")).toBe("no-store");
     expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(page.headers.get("referrer-policy")).toBe("no-referrer");

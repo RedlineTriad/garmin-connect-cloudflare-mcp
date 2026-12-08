@@ -60,7 +60,7 @@ async function validOwnerCsrf(request: Request, secret: string, value: string): 
 function renderOwnerLogin(error = false): Response {
   const response = renderOwnerLoginForm(
     "/garmin",
-    "<p>Sign in to manage the personal Garmin account link.</p>",
+    "<p>Sign in with the Worker owner password to manage the Garmin account link.</p>",
     error,
   );
   return error ? new Response(response.body, { status: 401, headers: response.headers }) : response;
@@ -74,17 +74,17 @@ async function renderStatus(request: Request, env: GarminRouteEnv, notice = "") 
     const csrf = await ownerCsrf(request, env.OWNER_PASSWORD);
     return securePage(
       "Garmin account unavailable",
-      `<p>Garmin account state could not be read safely. Restore the previous encryption key or unlink and link again.</p><form method="post" action="/garmin"><input type="hidden" name="action" value="unlink"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit">Discard unreadable Garmin state</button></form>`,
+      `<p>Garmin account state could not be read safely. Restore the previous encryption key or unlink and link again.</p><form method="post" action="/garmin"><input type="hidden" name="action" value="unlink"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit" class="danger">Discard unreadable Garmin state</button></form>`,
       503,
     );
   }
   const csrf = await ownerCsrf(request, env.OWNER_PASSWORD);
   const status = tokens
-    ? `<p><strong>Linked.</strong> Tokens were verified with Garmin.</p><dl><dt>Linked</dt><dd>${escapeHtml(new Date(tokens.createdAt).toISOString())}</dd><dt>Last refreshed</dt><dd>${escapeHtml(new Date(tokens.updatedAt).toISOString())}</dd></dl><form method="post" action="/garmin"><input type="hidden" name="action" value="unlink"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit">Unlink Garmin</button></form>`
-    : `<p><strong>Not linked.</strong></p><form method="post" action="/garmin"><input type="hidden" name="action" value="link"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><label>Garmin email <input name="email" type="email" autocomplete="username" required maxlength="320"></label><label>Garmin password <input name="password" type="password" autocomplete="current-password" required maxlength="512"></label><button type="submit">Link Garmin</button></form>`;
+    ? `<p class="notice"><strong>Linked.</strong> Tokens were verified with Garmin.</p><dl><div><dt>Linked</dt><dd>${escapeHtml(new Date(tokens.createdAt).toISOString())}</dd></div><div><dt>Last refreshed</dt><dd>${escapeHtml(new Date(tokens.updatedAt).toISOString())}</dd></div></dl><form method="post" action="/garmin"><input type="hidden" name="action" value="unlink"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit" class="danger">Unlink Garmin</button></form>`
+    : `<p class="notice"><strong>Not linked.</strong> Sign in with your Garmin Connect account.</p><form method="post" action="/garmin"><input type="hidden" name="action" value="link"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><label>Garmin email <input name="email" type="email" autocomplete="username" required maxlength="320"></label><label>Garmin password <input name="password" type="password" autocomplete="current-password" required maxlength="512"></label><button type="submit">Link Garmin</button></form>`;
   return securePage(
     "Garmin account",
-    `${notice ? `<p role="status">${escapeHtml(notice)}</p>` : ""}${status}<p>This integration uses Garmin's unofficial private API and may stop working without notice.</p>`,
+    `${notice ? `<p class="notice" role="alert">${escapeHtml(notice)}</p>` : ""}${status}<p class="hint">This integration uses Garmin's unofficial private API and may stop working without notice.</p>`,
   );
 }
 
@@ -92,7 +92,7 @@ function renderMfa(request: Request, state: string, secret: string): Promise<Res
   return ownerCsrf(request, secret).then((csrf) =>
     securePage(
       "Garmin verification",
-      `<p>Enter the multi-factor code Garmin sent or generated. This continuation expires in ten minutes and can be used once.</p><form method="post" action="/garmin"><input type="hidden" name="action" value="mfa"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="state" value="${escapeHtml(state)}"><label>Verification code <input name="code" inputmode="numeric" autocomplete="one-time-code" required minlength="4" maxlength="12"></label><button type="submit">Verify and link</button></form>`,
+      `<p>Enter the verification code Garmin sent or generated. This step expires after 10 minutes.</p><form method="post" action="/garmin"><input type="hidden" name="action" value="mfa"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="state" value="${escapeHtml(state)}"><label>Verification code <input name="code" inputmode="numeric" autocomplete="one-time-code" required minlength="4" maxlength="12"></label><button type="submit">Verify and link</button></form>`,
     ),
   );
 }
@@ -262,10 +262,12 @@ export async function handleGarminRoutes(
 ): Promise<Response> {
   const response = await handleGarminRoutesInternal(request, env, client);
   response.headers.set("cache-control", "no-store");
-  response.headers.set(
-    "content-security-policy",
-    "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-  );
+  if (!response.headers.has("content-security-policy")) {
+    response.headers.set(
+      "content-security-policy",
+      "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    );
+  }
   response.headers.set("referrer-policy", "no-referrer");
   response.headers.set("x-content-type-options", "nosniff");
   response.headers.set("x-frame-options", "DENY");
