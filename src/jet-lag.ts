@@ -33,6 +33,15 @@ const flight = z.object({
   destinationTimezone: offset,
   destinationTimestamp: timestamp,
 });
+const addFraction = (value: string) => value.replace(/(T\d{2}:\d{2}:\d{2})$/, "$1.00");
+function serializeFlight<T extends z.infer<typeof flight>>(leg: T): T {
+  return {
+    ...leg,
+    originTimestamp: addFraction(leg.originTimestamp),
+    destinationTimestamp: addFraction(leg.destinationTimestamp),
+  };
+}
+
 const dates = { startDate: localDateSchema, endDate: localDateSchema };
 const flights = flight.strict().array().min(1).max(24);
 const create = z
@@ -147,7 +156,7 @@ export function registerJetLagTools(server: McpServer, env: GarminSessionEnv, sc
     "create_jet_lag_trip",
     {
       description:
-        "Create a native Garmin Connect Jet Lag Adviser trip. Use airport-local timestamps and the UTC offset at each airport on that date.",
+        "Create a native Garmin Connect Jet Lag Adviser trip. Use airport-local timestamps and the UTC offset at each airport on that date. Whole seconds are sent with a .00 suffix.",
       inputSchema: create,
       annotations: { ...change, destructiveHint: false, idempotentHint: false },
     },
@@ -155,6 +164,7 @@ export function registerJetLagTools(server: McpServer, env: GarminSessionEnv, sc
       result(async () => {
         const response = await garminAuthenticatedMutation(env, tripPath, "POST", {
           ...trip,
+          flights: trip.flights.map(serializeFlight),
           userId: await userId(),
         });
         return parseWriteJson(response, z.object({ tripId: id }), "write response");
@@ -164,7 +174,7 @@ export function registerJetLagTools(server: McpServer, env: GarminSessionEnv, sc
     "replace_jet_lag_trip",
     {
       description:
-        "Replace a native Jet Lag Adviser trip. Send every flight and preserve each existing flightId.",
+        "Replace a native Jet Lag Adviser trip. Send every flight and preserve each existing flightId. Whole seconds in local timestamps are sent with a .00 suffix.",
       inputSchema: replace,
       annotations: change,
     },
@@ -174,7 +184,7 @@ export function registerJetLagTools(server: McpServer, env: GarminSessionEnv, sc
           ...tripDates,
           tripId,
           userId: await userId(),
-          flights: legs.map((leg) => ({ ...leg, tripId })),
+          flights: legs.map((leg) => ({ ...serializeFlight(leg), tripId })),
         });
         return { tripId };
       }, true),
