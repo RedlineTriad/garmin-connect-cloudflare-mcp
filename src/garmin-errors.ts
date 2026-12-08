@@ -42,16 +42,25 @@ const SAFE_MESSAGES: Record<GarminErrorCode, string> = {
   invalid_configuration: "Garmin account linking is not configured.",
 };
 
+type GarminDiagnosticStage = "session read" | "token refresh" | "session save" | "API request";
+type GarminDiagnosticReason = "fetch failed" | "redirect rejected";
+
 export class GarminSafeError extends Error {
   readonly code: GarminErrorCode;
   readonly retryAfterSeconds?: number;
   readonly rateLimitSource?: "local" | "upstream";
+  readonly stage: GarminDiagnosticStage | undefined;
+  readonly reason: GarminDiagnosticReason | undefined;
+  readonly httpStatus: number | undefined;
 
   constructor(
     code: GarminErrorCode,
     options: {
       retryAfterSeconds?: number;
       rateLimitSource?: "local" | "upstream";
+      stage?: GarminDiagnosticStage;
+      reason?: GarminDiagnosticReason | undefined;
+      httpStatus?: number | undefined;
     } = {},
   ) {
     super(SAFE_MESSAGES[code]);
@@ -63,9 +72,39 @@ export class GarminSafeError extends Error {
     if (options.rateLimitSource !== undefined) {
       this.rateLimitSource = options.rateLimitSource;
     }
+    this.stage = options.stage;
+    this.reason = options.reason;
+    this.httpStatus = options.httpStatus;
   }
 }
 
 export function asGarminSafeError(error: unknown): GarminSafeError {
   return error instanceof GarminSafeError ? error : new GarminSafeError("upstream_unavailable");
+}
+
+export async function withGarminDiagnosticStage<T>(
+  stage: GarminDiagnosticStage,
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    const safe = asGarminSafeError(error);
+    if (safe.code !== "upstream_unavailable" || safe.stage) throw safe;
+    throw new GarminSafeError(safe.code, {
+      stage,
+      reason: safe.reason,
+      httpStatus: safe.httpStatus,
+    });
+  }
+}
+
+export function garminReadErrorText(error: GarminSafeError): string {
+  if (error.code !== "upstream_unavailable" || !error.stage) return error.message;
+  const status = error.httpStatus;
+  const http =
+    status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
+      ? `HTTP ${status}`
+      : undefined;
+  return `${error.message} (${[error.stage, error.reason, http].filter(Boolean).join(", ")})`;
 }

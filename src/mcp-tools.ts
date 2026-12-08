@@ -27,7 +27,7 @@ import {
   trainingStatusOutputSchema,
   vo2MaxOutputSchema,
 } from "./garmin-contracts";
-import { asGarminSafeError, GarminSafeError } from "./garmin-errors";
+import { asGarminSafeError, garminReadErrorText, GarminSafeError } from "./garmin-errors";
 import type { GarminSessionEnv } from "./garmin-session";
 import { registerJetLagTools } from "./jet-lag";
 
@@ -65,7 +65,7 @@ function errorText(error: GarminSafeError): string {
     case "response_too_large":
       return "The normalized Garmin response exceeded the safe output limit. For activities, request a smaller page; for a single-date tool, try another date or a more concise tool.";
     default:
-      return error.message;
+      return garminReadErrorText(error);
   }
 }
 

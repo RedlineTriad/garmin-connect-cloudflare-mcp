@@ -321,6 +321,62 @@ describe("Garmin Cloud MCP worker", () => {
     await expect(response.json()).resolves.toEqual({ status: "ok" });
   });
 
+  it("reports bounded Garmin read diagnostics and never follows authenticated redirects", async () => {
+    const { access_token: token } = await exchangeCode(
+      await authorizeClient({ scopes: "garmin:read travel:read" }),
+    );
+    await saveGarminTokens(env.GARMIN_KV, GARMIN_KEY, garminTokens());
+    const upstream = vi.spyOn(globalThis, "fetch");
+    const call = async (name: string) =>
+      (await postMcp(token, 1, "tools/call", { name, arguments: {} })).body.result;
+    try {
+      upstream.mockResolvedValueOnce(
+        new Response("private redirect body", {
+          status: 302,
+          headers: { location: "https://other.example/private-location" },
+        }),
+      );
+      expect(await call("get_profile")).toMatchObject({
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: "Garmin is temporarily unavailable. (API request, redirect rejected, HTTP 302)",
+          },
+        ],
+      });
+      expect(upstream).toHaveBeenCalledExactlyOnceWith(
+        new URL("https://connectapi.garmin.com/userprofile-service/socialProfile"),
+        expect.objectContaining({ redirect: "manual" }),
+      );
+
+      upstream.mockResolvedValueOnce(new Response("private upstream error", { status: 502 }));
+      expect(await call("list_jet_lag_trips")).toMatchObject({
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: "Garmin is temporarily unavailable. (API request, HTTP 502)",
+          },
+        ],
+      });
+
+      upstream.mockRejectedValueOnce(new Error("private transport error"));
+      expect(await call("get_profile")).toMatchObject({
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: "Garmin is temporarily unavailable. (API request, fetch failed)",
+          },
+        ],
+      });
+      expect(upstream).toHaveBeenCalledTimes(3);
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
   it("publishes protected-resource and authorization-server metadata with CIMD", async () => {
     const resource = await exports.default.fetch(
       `${BASE_URL}/.well-known/oauth-protected-resource/mcp`,

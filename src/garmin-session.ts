@@ -1,5 +1,5 @@
 import { GarminConnectClient } from "./garmin-client";
-import { GarminSafeError } from "./garmin-errors";
+import { GarminSafeError, withGarminDiagnosticStage } from "./garmin-errors";
 import { loadGarminTokens, saveGarminTokens, type GarminTokenRecord } from "./garmin-storage";
 
 export interface GarminSessionEnv {
@@ -15,7 +15,9 @@ function ensureEncryptionSecret(env: GarminSessionEnv): void {
 
 export async function loadVerifiedGarminSession(env: GarminSessionEnv): Promise<GarminTokenRecord> {
   ensureEncryptionSecret(env);
-  const tokens = await loadGarminTokens(env.GARMIN_KV, env.GARMIN_TOKEN_ENCRYPTION_KEY);
+  const tokens = await withGarminDiagnosticStage("session read", () =>
+    loadGarminTokens(env.GARMIN_KV, env.GARMIN_TOKEN_ENCRYPTION_KEY),
+  );
   if (!tokens) throw new GarminSafeError("not_linked");
   return tokens;
 }
@@ -25,8 +27,10 @@ async function refreshAndPersist(
   client: GarminConnectClient,
   tokens: GarminTokenRecord,
 ): Promise<GarminTokenRecord> {
-  const refreshed = await client.refresh(tokens);
-  await saveGarminTokens(env.GARMIN_KV, env.GARMIN_TOKEN_ENCRYPTION_KEY, refreshed);
+  const refreshed = await withGarminDiagnosticStage("token refresh", () => client.refresh(tokens));
+  await withGarminDiagnosticStage("session save", () =>
+    saveGarminTokens(env.GARMIN_KV, env.GARMIN_TOKEN_ENCRYPTION_KEY, refreshed),
+  );
   return refreshed;
 }
 
@@ -41,7 +45,12 @@ function mapApiStatus(response: Response): never {
     });
   }
   if (response.status === 404) throw new GarminSafeError("not_found");
-  if (response.status >= 500) throw new GarminSafeError("upstream_unavailable");
+  if (response.status >= 500) {
+    throw new GarminSafeError("upstream_unavailable", {
+      stage: "API request",
+      httpStatus: response.status,
+    });
+  }
   throw new GarminSafeError("malformed_response");
 }
 
