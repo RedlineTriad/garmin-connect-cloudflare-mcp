@@ -29,15 +29,14 @@ import {
 } from "./garmin-contracts";
 import { asGarminSafeError, GarminSafeError } from "./garmin-errors";
 import type { GarminSessionEnv } from "./garmin-session";
-import type { TravelStore } from "./travel";
-import { registerTravelTools } from "./travel-tools";
+import { registerJetLagTools } from "./jet-lag";
 
 const SERVER_NAME = "garmin-cloud-mcp";
 const SERVER_VERSION = "0.1.0";
 const MAX_TOOL_RESPONSE_BYTES = 64 * 1_024;
 
 export const SERVER_INSTRUCTIONS =
-  "Link the owner's Garmin account at /garmin before calling tools. Dates are ISO YYYY-MM-DD local calendar dates in the owner's Garmin timezone. Use get_training_readiness for recovery score and factors, get_training_status for training load and status, get_hrv for overnight variability and baseline, and get_vo2_max for aerobic-capacity estimates. Use get_daily_health for daytime wellness, get_sleep for sleep, list_activities for recent summaries, and get_activity for one activity. Garmin data comes from unofficial private endpoints and may be incomplete or change without notice. All tools are read-only; bulky GPS, chart, and sample arrays are omitted.";
+  "Link the owner's Garmin account at /garmin before calling tools. Dates are ISO YYYY-MM-DD local calendar dates in the owner's Garmin timezone. Use get_training_readiness for recovery score and factors, get_training_status for training load and status, get_hrv for overnight variability and baseline, and get_vo2_max for aerobic-capacity estimates. Use get_daily_health for daytime wellness, get_sleep for sleep, list_activities for recent summaries, and get_activity for one activity. Garmin data comes from unofficial private endpoints and may be incomplete or change without notice. Garmin fitness and wellness tools are read-only; bulky GPS, chart, and sample arrays are omitted.";
 
 const annotations = {
   readOnlyHint: true,
@@ -94,21 +93,10 @@ async function safeCall(operation: () => Promise<unknown>): Promise<CallToolResu
   }
 }
 
-export function createGarminMcpServer(
-  env: GarminSessionEnv,
-  travel?: { store: DurableObjectStub<TravelStore>; write: boolean },
-): McpServer {
+export function createGarminMcpServer(env: GarminSessionEnv, scopes: string[] = []): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    {
-      instructions: travel
-        ? SERVER_INSTRUCTIONS.replace(
-            "before calling tools",
-            "before calling Garmin data tools",
-          ).replace("All tools are read-only", "Garmin data tools are read-only") +
-          " Call get_travel_context for local travel, sleep and daily planning. Only change trips and reminders when requested."
-        : SERVER_INSTRUCTIONS,
-    },
+    { instructions: SERVER_INSTRUCTIONS },
   );
 
   server.registerTool(
@@ -238,6 +226,6 @@ export function createGarminMcpServer(
     ({ date }) => safeCall(() => fetchVo2Max(env, date)),
   );
 
-  if (travel) registerTravelTools(server, travel.store, travel.write);
+  registerJetLagTools(server, env, scopes);
   return server;
 }

@@ -64,3 +64,21 @@ export async function garminAuthenticatedGet(
   if (!response.ok) mapApiStatus(response);
   return response;
 }
+
+export async function garminAuthenticatedMutation(
+  env: GarminSessionEnv,
+  path: string,
+  method: "POST" | "PUT" | "DELETE",
+  body?: object,
+): Promise<Response> {
+  const client = new GarminConnectClient();
+  let tokens = await loadVerifiedGarminSession(env);
+  if (tokens.oauth2.expiresAt <= Date.now() + 30_000)
+    tokens = await refreshAndPersist(env, client, tokens);
+  // A failed or interrupted write may already have applied. Leave retries to the caller.
+  const response = await client.authenticatedRequest(tokens, path, method, body);
+  if (response.status === 400 || response.status === 409)
+    throw new GarminSafeError("invalid_input");
+  if (!response.ok) mapApiStatus(response);
+  return response;
+}

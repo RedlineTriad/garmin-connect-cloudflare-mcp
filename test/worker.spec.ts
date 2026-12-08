@@ -231,63 +231,88 @@ async function postMcp(
 }
 
 describe("Garmin Cloud MCP worker", () => {
-  it("manages an encrypted itinerary and local reminders through authenticated MCP", async () => {
+  it("calls native Jet Lag Adviser through /mcp with scoped OAuth", async () => {
     const writer = await exchangeCode(
       await authorizeClient({ scopes: "garmin:read travel:write" }),
     );
     const reader = await exchangeCode(await authorizeClient({ scopes: "garmin:read travel:read" }));
+    await saveGarminTokens(env.GARMIN_KV, GARMIN_KEY, garminTokens());
+    const flight = {
+      originLocation: "New York",
+      originTimezone: "-05:00",
+      originTimestamp: "2026-12-20T18:30:00",
+      destinationLocation: "Paris",
+      destinationTimezone: "+01:00",
+      destinationTimestamp: "2026-12-21T07:30:00",
+    };
+    const trip = { startDate: "2026-12-20", endDate: "2026-12-30", flights: [flight] };
+    const rows = [
+      {
+        ...trip,
+        tripId: 9,
+        flights: [{ ...flight, flightId: 10 }],
+        userId: 55,
+        dailyStatus: { private: "omitted" },
+      },
+    ];
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (pathname.endsWith("/socialProfile")) return Response.json({ profileId: 55 });
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer garmin-access");
+      if (pathname.endsWith("/all")) return Response.json(rows);
+      if (init?.method === "POST") {
+        expect(pathname).toBe("/jetlag-service/jetlag/trip");
+        expect(JSON.parse(String(init.body))).toEqual({ ...trip, userId: 55 });
+        return Response.json({ tripId: 9 });
+      }
+      if (init?.method === "PUT") {
+        expect(pathname).toBe("/jetlag-service/jetlag/trip");
+        expect(JSON.parse(String(init.body))).toEqual({
+          ...trip,
+          tripId: 9,
+          userId: 55,
+          flights: [{ ...flight, flightId: 10, tripId: 9 }],
+        });
+        return new Response(null, { status: 204 });
+      }
+      expect(init?.method).toBe("DELETE");
+      expect(pathname).toBe("/jetlag-service/jetlag/trip/9");
+      return new Response(null, { status: 204 });
+    });
     const call = async (name: string, args: Record<string, unknown>, token = writer.access_token) =>
       (await postMcp(token, 1, "tools/call", { name, arguments: args })).body;
-    const data = async (name: string, args: Record<string, unknown>, token?: string) => {
-      const result = (await call(name, args, token)).result;
-      expect(result?.isError).toBeFalsy();
-      return (result.structuredContent as { data: Record<string, unknown> }).data;
-    };
-    const trip = {
-      origin: "America/Los_Angeles",
-      destination: "America/New_York",
-      startsAt: "2026-10-31T22:00:00Z",
-      stops: [{ zone: "America/Chicago", arrivesAt: "2026-11-01T02:00:00Z" }],
-      arrivesAt: "2026-11-01T05:00:00Z",
-      endsAt: "2026-11-02T12:00:00Z",
-    };
-    const context = (at: string) => data("get_travel_context", { at }, reader.access_token);
-    expect(await context(trip.startsAt)).toMatchObject({ timeZone: null, suggestions: [] });
-    const { id } = await data("create_trip", trip);
-    expect(await data("list_trips", {})).toMatchObject([{ id }]);
-    expect(await data("get_trip", { id })).toMatchObject(trip);
-    expect((await call("create_trip", trip)).result.isError).toBe(true);
-    expect(
-      (await call("update_trip", { id, trip: { ...trip, origin: "+05:00" } })).result.isError,
-    ).toBe(true);
-    expect(
-      await data("update_trip", { id, trip: { ...trip, origin: "America/Denver" } }),
-    ).toMatchObject({ id, origin: "America/Denver" });
-    expect(await context(trip.startsAt)).toMatchObject({ timeZone: "America/Denver" });
-    expect(await context(trip.stops[0]!.arrivesAt)).toMatchObject({
-      timeZone: "America/Chicago",
-      localTime: expect.stringContaining("2026-10-31"),
-    });
-    await data("set_travel_preferences", { caffeine: "15:30" });
-    await data("set_travel_preferences", { melatonin: "off" });
-    const first = await context("2026-11-01T05:30:00Z");
-    const second = await context("2026-11-01T06:30:00Z");
-    expect(first.localTime).toMatch(/2026-11-01 01:30.*04:00/);
-    expect(second.localTime).toMatch(/2026-11-01 01:30.*05:00/);
-    expect(first.suggestions).toEqual([expect.any(String), expect.stringContaining("15:30")]);
-    expect(first.preferences).toEqual({ caffeine: "15:30", melatonin: "off" });
-    await data("set_travel_preferences", { caffeine: "unset" });
-    expect((await context(trip.arrivesAt)).suggestions).toHaveLength(1);
-    expect(await context(trip.endsAt)).toMatchObject({ timeZone: null });
-    const forbidden = await call("delete_trip", { id }, reader.access_token);
-    expect(forbidden).toHaveProperty("error");
-    const other = env.TRAVEL_STORE.getByName("fixture-other-principal");
-    expect(await other.run({ op: "get", id: id as string })).toEqual({ error: "Trip not found." });
-    expect(await other.run({ op: "context", at: trip.arrivesAt })).toMatchObject({
-      data: { preferences: { melatonin: "unset" } },
-    });
-    expect(await data("delete_trip", { id })).toEqual({ deleted: id });
-    expect(await data("list_trips", {})).toEqual([]);
+    try {
+      expect(await call("create_jet_lag_trip", trip, reader.access_token)).toHaveProperty("error");
+      expect(upstream).not.toHaveBeenCalled();
+      expect((await call("create_jet_lag_trip", trip)).result.structuredContent).toEqual({
+        data: { tripId: 9 },
+      });
+      expect(
+        (await call("list_jet_lag_trips", {}, reader.access_token)).result.structuredContent,
+      ).toEqual({ data: [{ ...trip, tripId: 9, flights: [{ ...flight, flightId: 10 }] }] });
+      expect(
+        (
+          await call("replace_jet_lag_trip", {
+            ...trip,
+            tripId: 9,
+            flights: [{ ...flight, flightId: 10 }],
+          })
+        ).result.structuredContent,
+      ).toEqual({ data: { tripId: 9 } });
+      expect((await call("delete_jet_lag_trip", { tripId: 9 })).result.structuredContent).toEqual({
+        data: { tripId: 9 },
+      });
+      upstream.mockResolvedValueOnce(Response.json({ unexpected: true }));
+      expect((await call("list_jet_lag_trips", {})).result.isError).toBe(true);
+      upstream
+        .mockResolvedValueOnce(Response.json({ profileId: 55 }))
+        .mockResolvedValueOnce(new Response("private upstream error", { status: 400 }));
+      expect(JSON.stringify((await call("create_jet_lag_trip", trip)).result)).not.toContain(
+        "private upstream error",
+      );
+    } finally {
+      upstream.mockRestore();
+    }
   });
 
   it("keeps health public", async () => {

@@ -129,7 +129,7 @@ export function createAuthorizedWorker(
     request: Request,
     env: AppEnv,
     ctx: ExecutionContext,
-    access: { userId: string; scope: string[] },
+    access: { scope: string[] },
   ) => Promise<Response>,
 ): ExportedHandler<Env> & { fetch: NonNullable<ExportedHandler<Env>["fetch"]> } {
   const mcpApiHandler = {
