@@ -7,6 +7,8 @@ import {
 
 import { isSupportedScope, mcpResource, REQUIRED_MCP_SCOPE } from "./oauth-policy";
 
+import { OWNER_PAGE_CSS } from "./owner-page.css";
+
 export const FORM_LIMIT_BYTES = 8_192;
 const OWNER_USER_ID = "owner";
 export const SESSION_COOKIE = "garmin_owner_session";
@@ -120,14 +122,31 @@ export async function hasValidOwnerSession(request: Request, secret: string): Pr
 }
 
 export function securePage(title: string, content: string, status = 200): Response {
+  const nonce = randomToken();
+  const safeTitle = escapeHtml(title);
   return new Response(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><main><h1>${escapeHtml(title)}</h1>${content}</main></html>`,
+    `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>${safeTitle} · Garmin Cloud MCP</title>
+    <style nonce="${nonce}">${OWNER_PAGE_CSS}</style>
+  </head>
+  <body>
+    <main>
+      <p class="service">Garmin Cloud MCP</p>
+      <h1>${safeTitle}</h1>
+      ${content}
+    </main>
+  </body>
+</html>`,
     {
       status,
       headers: {
         "cache-control": "no-store",
-        "content-security-policy":
-          "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        "content-security-policy": `default-src 'none'; style-src 'nonce-${nonce}'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
         "content-type": "text/html; charset=utf-8",
         "referrer-policy": "no-referrer",
         "x-content-type-options": "nosniff",
@@ -259,7 +278,7 @@ export function renderOwnerLoginForm(action: string, lead = "", error = false): 
   const csrf = randomToken();
   const response = securePage(
     "Owner sign in",
-    `${error ? "<p>Unable to sign in.</p>" : ""}${lead}<form method="post" action="${escapeHtml(action)}"><input type="hidden" name="action" value="owner-login"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="512"></label><button type="submit">Sign in</button></form>`,
+    `${error ? '<p class="notice error" role="alert">Unable to sign in. Check the owner password and try again.</p>' : ""}${lead}<form method="post" action="${escapeHtml(action)}"><input type="hidden" name="action" value="owner-login"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><label>Owner password<input name="password" type="password" autocomplete="current-password" required maxlength="512"></label><button type="submit">Sign in</button></form>`,
   );
   response.headers.append("set-cookie", setCookie(LOGIN_CSRF_COOKIE, csrf, 10 * 60));
   return response;
@@ -309,7 +328,7 @@ async function renderConsent(
     .join("");
   return securePage(
     "Authorize access",
-    `<p><strong>${escapeHtml(client.clientName ?? "MCP client")}</strong> is requesting access:</p><ul>${scopeItems}</ul><form method="post" action="${escapeHtml(formAction(request))}"><input type="hidden" name="action" value="consent"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button name="decision" value="approve" type="submit">Authorize</button><button name="decision" value="deny" type="submit">Deny</button></form>`,
+    `<p><strong>${escapeHtml(client.clientName ?? "MCP client")}</strong> is requesting these scopes:</p><ul>${scopeItems}</ul><form method="post" action="${escapeHtml(formAction(request))}"><input type="hidden" name="action" value="consent"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><div class="actions"><button name="decision" value="approve" type="submit">Authorize</button><button class="secondary" name="decision" value="deny" type="submit">Deny</button></div></form>`,
   );
 }
 
