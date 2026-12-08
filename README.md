@@ -57,6 +57,43 @@ authorized MCP client. Raw HRV readings, device identifiers/details, user/profil
 long-form feedback prose, and other unlisted upstream fields are omitted; concise Garmin feedback
 keys are retained where they explain a normalized metric.
 
+## Garmin Connect equipment and courses
+
+| OAuth scope     | Tools                                                                 |
+| --------------- | --------------------------------------------------------------------- |
+| `gear:read`     | `list_gear`, `get_gear`, `get_activity_gear`                          |
+| `gear:write`    | Equipment reads plus `assign_activity_gear`, `unassign_activity_gear` |
+| `courses:read`  | `list_courses`, `get_course`                                          |
+| `courses:write` | Course reads plus `create_course`                                     |
+
+Add the scopes you need to the connector's existing scopes and reauthorize. For read-only
+equipment and courses with refresh tokens, use `garmin:read offline_access gear:read courses:read`.
+For assignment and course creation, use `garmin:read offline_access gear:write courses:write`.
+Keep `travel:read` or `travel:write` if you already use Jet Lag Adviser. If the connector cannot
+change scopes, create a new OAuth connection and refresh tool discovery.
+
+Use a dashed `uuid` from `list_gear` and the activity ID from `list_activities`. For courses,
+`list_courses` and `get_course` page their results using zero-based `start` and `limit`. The
+course detail includes the total track point count. `create_course` takes the ordered track that
+Garmin will save as a private course, with 2–1,000 points. Supply the full geometry you intend to
+follow. Garmin activity type ID 1 (running) is the default. Use `list_course_activity_types`
+to look up other IDs. For example:
+
+```json
+{
+  "name": "Morning loop",
+  "points": [
+    { "latitude": 52.3501, "longitude": 4.8682 },
+    { "latitude": 52.3506, "longitude": 4.8691 }
+  ]
+}
+```
+
+If Garmin cannot confirm a course save, check `list_courses` before retrying. These tools use
+the pinned [Python gear client](https://github.com/cyberjunky/python-garminconnect/blob/453af06231796c7b8c170a34d85a36e5d77f6b14/garminconnect/api/gear.py#L268)
+and [Garmin Connect JS course client](https://github.com/DynamicsNinja/garminconnect-js/blob/832a3b30a6fcc68b4ca6ee47a19826f47e1ca8eb/src/services/courses.ts#L44).
+The same client documents the [activity type lookup](https://github.com/DynamicsNinja/garminconnect-js/blob/832a3b30a6fcc68b4ca6ee47a19826f47e1ca8eb/src/services/activities.ts#L211).
+
 ## Garmin Jet Lag Adviser
 
 The native tools require a linked Garmin account. Use `list_jet_lag_trips` to read trips.
@@ -86,7 +123,7 @@ OAuth 2.1 implementation. The Worker provides:
 - rotating refresh tokens when `offline_access` is granted;
 - exact resource/audience binding to the MCP URL;
 - RFC 9728 protected-resource metadata and RFC 8414 authorization-server discovery;
-- `garmin:read`, `offline_access`, `travel:read`, and `travel:write` scopes, with unknown or excess scopes rejected;
+- `garmin:read`, optional `offline_access`, and scoped access for travel, equipment, and courses. Unknown scopes are rejected.
 - Client ID Metadata Documents (CIMD) as the preferred registration mechanism; and
 - constrained dynamic client registration (DCR) at `/register` only as a fallback for older MCP
   clients.
