@@ -2,7 +2,7 @@
 
 A personal, stateless [Model Context Protocol](https://modelcontextprotocol.io/) server for
 Cloudflare Workers. The protected MCP endpoint exposes nine bounded, read-only tools for one
-securely linked personal Garmin Connect account.
+securely linked personal Garmin Connect account. Additional OAuth scopes enable private travel planning.
 
 The MCP endpoint uses Cloudflare's `createMcpHandler()` with a fresh MCP server for every request.
 There are no MCP protocol sessions, SSE endpoints, or retained MCP transport state. Inbound OAuth
@@ -57,6 +57,31 @@ authorized MCP client. Raw HRV readings, device identifiers/details, user/profil
 long-form feedback prose, and other unlisted upstream fields are omitted; concise Garmin feedback
 keys are retained where they explain a normalized metric.
 
+## Trips and local reminders
+
+Request `garmin:read travel:write` to manage trips, or `garmin:read travel:read` for advice-only access. Add `offline_access` if the client needs refresh tokens. Reauthorize the connector and refresh its tool list when adding scopes. Travel tools work before linking a Garmin account.
+
+For example, call `create_trip` with these arguments and keep the returned ID.
+
+```json
+{
+  "origin": "America/Los_Angeles",
+  "destination": "Europe/Paris",
+  "startsAt": "2026-10-30T18:00:00-07:00",
+  "stops": [{ "arrivesAt": "2026-10-31T10:00:00Z", "zone": "Europe/London" }],
+  "arrivesAt": "2026-10-31T15:30:00+01:00",
+  "endsAt": "2026-11-05T09:00:00+01:00"
+}
+```
+
+The origin zone applies from departure. Each arrival switches the clock to its named zone. The end is exclusive. Save a return journey as another trip. Up to 32 non-overlapping trips and eight intermediate arrivals per trip are supported. Use `list_trips` for IDs, `get_trip` for the complete itinerary, `update_trip` with an ID and complete replacement trip, and `delete_trip` with an ID.
+
+For example, call `set_travel_preferences` with `{"caffeine":"14:30","melatonin":"off"}`. A time is a personal reminder on the active local clock. Both `off` and `unset` silence the topic. Omit a field to keep its setting. These reminders reflect the times the user chose and provide no clinical timing or dosing advice.
+
+For automatic conversational advice, give the client access to `get_travel_context`. The server instructions ask it to call the tool when helping with travel, sleep or daily planning. The client decides when to invoke it. It can pass an offset-qualified `at` timestamp or use the current instant. The response includes the active zone, local date, time and UTC offset, even without Garmin measurements. Outside a trip it returns an unknown zone and empty suggestions. Scheduled delivery would require a separate client scheduler.
+
+Plans and preferences persist in an encrypted Durable Object keyed by the authenticated OAuth user. Authorized clients for the same owner share them. Unlinking Garmin leaves travel settings available. Delete trips and reset preferences to `unset` to clear them.
+
 ## Authorization
 
 `/mcp` is protected by the current
@@ -67,7 +92,7 @@ OAuth 2.1 implementation. The Worker provides:
 - rotating refresh tokens when `offline_access` is granted;
 - exact resource/audience binding to the MCP URL;
 - RFC 9728 protected-resource metadata and RFC 8414 authorization-server discovery;
-- `garmin:read` and `offline_access` scopes, with unknown or excess scopes rejected;
+- `garmin:read`, `travel:read`, `travel:write` and `offline_access` scopes, with unknown or excess scopes rejected;
 - Client ID Metadata Documents (CIMD) as the preferred registration mechanism; and
 - constrained dynamic client registration (DCR) at `/register` only as a fallback for older MCP
   clients.

@@ -1,6 +1,11 @@
 export const REQUIRED_MCP_SCOPE = "garmin:read";
 export const OFFLINE_ACCESS_SCOPE = "offline_access";
-export const SUPPORTED_SCOPES = [REQUIRED_MCP_SCOPE, OFFLINE_ACCESS_SCOPE] as const;
+export const SUPPORTED_SCOPES = [
+  REQUIRED_MCP_SCOPE,
+  OFFLINE_ACCESS_SCOPE,
+  "travel:read",
+  "travel:write",
+] as const;
 
 const supportedScopeSet = new Set<string>(SUPPORTED_SCOPES);
 

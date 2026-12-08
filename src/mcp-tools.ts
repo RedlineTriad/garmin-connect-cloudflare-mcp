@@ -29,6 +29,8 @@ import {
 } from "./garmin-contracts";
 import { asGarminSafeError, GarminSafeError } from "./garmin-errors";
 import type { GarminSessionEnv } from "./garmin-session";
+import type { TravelStore } from "./travel";
+import { registerTravelTools } from "./travel-tools";
 
 const SERVER_NAME = "garmin-cloud-mcp";
 const SERVER_VERSION = "0.1.0";
@@ -92,10 +94,21 @@ async function safeCall(operation: () => Promise<unknown>): Promise<CallToolResu
   }
 }
 
-export function createGarminMcpServer(env: GarminSessionEnv): McpServer {
+export function createGarminMcpServer(
+  env: GarminSessionEnv,
+  travel?: { store: DurableObjectStub<TravelStore>; write: boolean },
+): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: SERVER_INSTRUCTIONS },
+    {
+      instructions: travel
+        ? SERVER_INSTRUCTIONS.replace(
+            "before calling tools",
+            "before calling Garmin data tools",
+          ).replace("All tools are read-only", "Garmin data tools are read-only") +
+          " Call get_travel_context for local travel, sleep and daily planning. Only change trips and reminders when requested."
+        : SERVER_INSTRUCTIONS,
+    },
   );
 
   server.registerTool(
@@ -225,5 +238,6 @@ export function createGarminMcpServer(env: GarminSessionEnv): McpServer {
     ({ date }) => safeCall(() => fetchVo2Max(env, date)),
   );
 
+  if (travel) registerTravelTools(server, travel.store, travel.write);
   return server;
 }

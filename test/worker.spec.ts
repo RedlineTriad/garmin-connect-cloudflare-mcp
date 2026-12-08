@@ -79,7 +79,7 @@ async function registerPublicClient(): Promise<{ client_id: string; redirect_uri
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         token_endpoint_auth_method: "none",
-        scope: "garmin:read offline_access",
+        scope: "garmin:read offline_access travel:read travel:write",
       }),
     }),
   );
@@ -231,6 +231,65 @@ async function postMcp(
 }
 
 describe("Garmin Cloud MCP worker", () => {
+  it("manages an encrypted itinerary and local reminders through authenticated MCP", async () => {
+    const writer = await exchangeCode(
+      await authorizeClient({ scopes: "garmin:read travel:write" }),
+    );
+    const reader = await exchangeCode(await authorizeClient({ scopes: "garmin:read travel:read" }));
+    const call = async (name: string, args: Record<string, unknown>, token = writer.access_token) =>
+      (await postMcp(token, 1, "tools/call", { name, arguments: args })).body;
+    const data = async (name: string, args: Record<string, unknown>, token?: string) => {
+      const result = (await call(name, args, token)).result;
+      expect(result?.isError).toBeFalsy();
+      return (result.structuredContent as { data: Record<string, unknown> }).data;
+    };
+    const trip = {
+      origin: "America/Los_Angeles",
+      destination: "America/New_York",
+      startsAt: "2026-10-31T22:00:00Z",
+      stops: [{ zone: "America/Chicago", arrivesAt: "2026-11-01T02:00:00Z" }],
+      arrivesAt: "2026-11-01T05:00:00Z",
+      endsAt: "2026-11-02T12:00:00Z",
+    };
+    const context = (at: string) => data("get_travel_context", { at }, reader.access_token);
+    expect(await context(trip.startsAt)).toMatchObject({ timeZone: null, suggestions: [] });
+    const { id } = await data("create_trip", trip);
+    expect(await data("list_trips", {})).toMatchObject([{ id }]);
+    expect(await data("get_trip", { id })).toMatchObject(trip);
+    expect((await call("create_trip", trip)).result.isError).toBe(true);
+    expect(
+      (await call("update_trip", { id, trip: { ...trip, origin: "+05:00" } })).result.isError,
+    ).toBe(true);
+    expect(
+      await data("update_trip", { id, trip: { ...trip, origin: "America/Denver" } }),
+    ).toMatchObject({ id, origin: "America/Denver" });
+    expect(await context(trip.startsAt)).toMatchObject({ timeZone: "America/Denver" });
+    expect(await context(trip.stops[0]!.arrivesAt)).toMatchObject({
+      timeZone: "America/Chicago",
+      localTime: expect.stringContaining("2026-10-31"),
+    });
+    await data("set_travel_preferences", { caffeine: "15:30" });
+    await data("set_travel_preferences", { melatonin: "off" });
+    const first = await context("2026-11-01T05:30:00Z");
+    const second = await context("2026-11-01T06:30:00Z");
+    expect(first.localTime).toMatch(/2026-11-01 01:30.*04:00/);
+    expect(second.localTime).toMatch(/2026-11-01 01:30.*05:00/);
+    expect(first.suggestions).toEqual([expect.any(String), expect.stringContaining("15:30")]);
+    expect(first.preferences).toEqual({ caffeine: "15:30", melatonin: "off" });
+    await data("set_travel_preferences", { caffeine: "unset" });
+    expect((await context(trip.arrivesAt)).suggestions).toHaveLength(1);
+    expect(await context(trip.endsAt)).toMatchObject({ timeZone: null });
+    const forbidden = await call("delete_trip", { id }, reader.access_token);
+    expect(forbidden).toHaveProperty("error");
+    const other = env.TRAVEL_STORE.getByName("fixture-other-principal");
+    expect(await other.run({ op: "get", id: id as string })).toEqual({ error: "Trip not found." });
+    expect(await other.run({ op: "context", at: trip.arrivesAt })).toMatchObject({
+      data: { preferences: { melatonin: "unset" } },
+    });
+    expect(await data("delete_trip", { id })).toEqual({ deleted: id });
+    expect(await data("list_trips", {})).toEqual([]);
+  });
+
   it("keeps health public", async () => {
     const response = await exports.default.fetch(`${BASE_URL}/health`);
     expect(response.status).toBe(200);
@@ -244,7 +303,7 @@ describe("Garmin Cloud MCP worker", () => {
     await expect(resource.json()).resolves.toMatchObject({
       resource: MCP_URL,
       authorization_servers: [BASE_URL],
-      scopes_supported: ["garmin:read"],
+      scopes_supported: ["garmin:read", "travel:read", "travel:write"],
       bearer_methods_supported: ["header"],
       resource_name: "Garmin Cloud MCP",
     });
@@ -257,7 +316,7 @@ describe("Garmin Cloud MCP worker", () => {
       authorization_endpoint: `${BASE_URL}/authorize`,
       token_endpoint: `${BASE_URL}/token`,
       registration_endpoint: `${BASE_URL}/register`,
-      scopes_supported: ["garmin:read", "offline_access"],
+      scopes_supported: ["garmin:read", "offline_access", "travel:read", "travel:write"],
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
@@ -359,7 +418,7 @@ describe("Garmin Cloud MCP worker", () => {
       );
       expect(response.status).toBe(401);
       expect(response.headers.get("www-authenticate")).toBe(
-        `Bearer realm="OAuth", resource_metadata="${BASE_URL}/.well-known/oauth-protected-resource/mcp", scope="garmin:read"`,
+        `Bearer realm="OAuth", resource_metadata="${BASE_URL}/.well-known/oauth-protected-resource/mcp", scope="garmin:read travel:read travel:write"`,
       );
     }
   });

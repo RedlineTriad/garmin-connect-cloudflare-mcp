@@ -16,6 +16,7 @@
   ],
   "durable_objects": {
     "bindings": [
+      { "name": "TRAVEL_STORE", "class_name": "TravelStore" },
       {
         "name": "GARMIN_MFA_COORDINATOR",
         "class_name": "GarminMfaCoordinator",
@@ -27,5 +28,6 @@
       "tag": "v1",
       "new_sqlite_classes": ["GarminMfaCoordinator"],
     },
+    { "tag": "v2", "new_sqlite_classes": ["TravelStore"] },
   ],
 }
