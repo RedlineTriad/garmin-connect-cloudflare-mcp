@@ -27,3 +27,30 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm wrangler:dry-run
+
+  deploy:
+    name: Deploy production
+    needs: checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'RedlineTriad/garmin-connect-cloudflare-mcp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    concurrency:
+      group: garmin-cloud-mcp-production
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.3.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Upload, promote, and verify Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: e7606ece5ab8ea11e887ac95eae5b2f6
+          WRANGLER_SEND_METRICS: "false"
+        run: bash scripts/deploy-production.sh
