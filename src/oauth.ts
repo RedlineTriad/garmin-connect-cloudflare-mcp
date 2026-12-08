@@ -125,7 +125,12 @@ async function checkTokenRequest(request: Request): Promise<CheckedTokenRequest>
 }
 
 export function createAuthorizedWorker(
-  handleMcp: (request: Request, env: AppEnv, ctx: ExecutionContext) => Promise<Response>,
+  handleMcp: (
+    request: Request,
+    env: AppEnv,
+    ctx: ExecutionContext,
+    access: { scope: string[] },
+  ) => Promise<Response>,
 ): ExportedHandler<Env> & { fetch: NonNullable<ExportedHandler<Env>["fetch"]> } {
   const mcpApiHandler = {
     async fetch(request, env, ctx): Promise<Response> {
@@ -147,7 +152,7 @@ export function createAuthorizedWorker(
           },
         );
       }
-      return handleMcp(request, env, ctx);
+      return handleMcp(request, env, ctx, token);
     },
   } satisfies ExportedHandler<AppEnv> & { fetch: NonNullable<ExportedHandler<AppEnv>["fetch"]> };
 
@@ -172,7 +177,7 @@ export function createAuthorizedWorker(
     clientRegistrationEndpoint: "/register",
     scopesSupported: [...SUPPORTED_SCOPES],
     resourceMetadata: {
-      scopes_supported: [REQUIRED_MCP_SCOPE],
+      scopes_supported: [REQUIRED_MCP_SCOPE, "travel:read", "travel:write"],
       resource_name: "Garmin Cloud MCP",
     },
     clientIdMetadataDocumentEnabled: true,

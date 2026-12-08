@@ -712,17 +712,29 @@ export class GarminConnectClient {
   }
 
   async authenticatedGet(record: GarminTokenRecord, path: string): Promise<Response> {
+    return this.authenticatedRequest(record, path);
+  }
+
+  async authenticatedRequest(
+    record: GarminTokenRecord,
+    path: string,
+    method = "GET",
+    body?: object,
+  ): Promise<Response> {
     const url = new URL(path, API_ORIGIN);
     if (url.origin !== API_ORIGIN || url.protocol !== "https:") {
       throw new GarminSafeError("upstream_unavailable");
     }
+    const headers = {
+      authorization: `Bearer ${record.oauth2.accessToken}`,
+      accept: "application/json",
+      ...(body ? { "content-type": "application/json" } : {}),
+    };
     return this.request(url, {
-      headers: record.diClientId
-        ? nativeHeaders({
-            authorization: `Bearer ${record.oauth2.accessToken}`,
-            accept: "application/json",
-          })
-        : { authorization: `Bearer ${record.oauth2.accessToken}`, accept: "application/json" },
+      method,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      headers: record.diClientId ? nativeHeaders(headers) : headers,
+      redirect: "error",
     });
   }
 }

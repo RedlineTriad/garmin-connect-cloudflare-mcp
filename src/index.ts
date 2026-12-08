@@ -5,8 +5,8 @@ import { createAuthorizedWorker } from "./oauth";
 export type { AppEnv } from "./oauth";
 export { GarminMfaCoordinator } from "./garmin-mfa-coordinator";
 
-export default createAuthorizedWorker((request, env, ctx) =>
-  createMcpHandler(() => createGarminMcpServer(env), {
+export default createAuthorizedWorker((request, env, ctx, access) =>
+  createMcpHandler(() => createGarminMcpServer(env, access.scope), {
     responseMode: "json",
     route: "/mcp",
   })(request, env, ctx),

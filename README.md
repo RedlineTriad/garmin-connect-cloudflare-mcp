@@ -57,6 +57,24 @@ authorized MCP client. Raw HRV readings, device identifiers/details, user/profil
 long-form feedback prose, and other unlisted upstream fields are omitted; concise Garmin feedback
 keys are retained where they explain a normalized metric.
 
+## Garmin Jet Lag Adviser
+
+The native tools require a linked Garmin account. Use `list_jet_lag_trips` to read trips.
+`create_jet_lag_trip` and `replace_jet_lag_trip` take Garmin's start and end dates
+and full flight list. For each flight supply origin and destination locations,
+local timestamps (such as `2026-12-20T18:30:00`), and numeric UTC offsets valid at
+each location at the time of travel. On replacement, include the existing `flightId`
+for each retained flight. `delete_jet_lag_trip` takes the Garmin `tripId`.
+After a create, list trips to verify the returned ID and flights. If a write times
+out, check the list before retrying.
+
+The wrapper uses an undocumented Garmin Connect endpoint, `/jetlag-service/jetlag/trip`,
+as implemented by [python-garminconnect](https://github.com/cyberjunky/python-garminconnect/blob/453af06231796c7b8c170a34d85a36e5d77f6b14/garminconnect/api/health.py#L1041).
+Garmin stores the itinerary and generates its own guidance. Manage notification
+toggles on the watch. In Garmin Connect on the web, open **Training & Planning →
+Jet Lag Adviser** to enter or verify trips. In the phone app, start from **More**.
+[Garmin's instructions](https://support.garmin.com/en-HK/?faq=mby63DmSIo4oSB6tJca709).
+
 ## Authorization
 
 `/mcp` is protected by the current
@@ -67,7 +85,7 @@ OAuth 2.1 implementation. The Worker provides:
 - rotating refresh tokens when `offline_access` is granted;
 - exact resource/audience binding to the MCP URL;
 - RFC 9728 protected-resource metadata and RFC 8414 authorization-server discovery;
-- `garmin:read` and `offline_access` scopes, with unknown or excess scopes rejected;
+- `garmin:read`, `offline_access`, `travel:read`, and `travel:write` scopes, with unknown or excess scopes rejected;
 - Client ID Metadata Documents (CIMD) as the preferred registration mechanism; and
 - constrained dynamic client registration (DCR) at `/register` only as a fallback for older MCP
   clients.
@@ -199,8 +217,8 @@ local Vite URL. Garmin account linking and ChatGPT app creation remain interacti
    choice is shown. CIMD is the preferred path for this server.
 4. Request `garmin:read offline_access`. `offline_access` is required for ChatGPT to retain access
    by refreshing expired access tokens.
-5. Complete the owner-password sign-in, review the explicit consent page, authorize, and let ChatGPT
-   scan the nine read-only tools.
+5. To enable Jet Lag Adviser, add `travel:read` for listing, or `travel:write` for listing and managing trips. Reauthorize an existing connector with the new scopes and refresh its tools. If the client cannot edit scopes on an existing app, create a new OAuth connection to the same server URL with the full scope set.
+6. Complete the owner-password sign-in, review consent, and let ChatGPT scan the tools.
 
 The `/register` DCR endpoint remains advertised for older MCP clients that cannot use CIMD. It is a
 compatibility fallback, not the registration option to select in ChatGPT. DCR accepts only supported

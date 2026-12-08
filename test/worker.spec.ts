@@ -79,7 +79,7 @@ async function registerPublicClient(): Promise<{ client_id: string; redirect_uri
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         token_endpoint_auth_method: "none",
-        scope: "garmin:read offline_access",
+        scope: "garmin:read offline_access travel:read travel:write",
       }),
     }),
   );
@@ -231,6 +231,90 @@ async function postMcp(
 }
 
 describe("Garmin Cloud MCP worker", () => {
+  it("calls native Jet Lag Adviser through /mcp with scoped OAuth", async () => {
+    const writer = await exchangeCode(
+      await authorizeClient({ scopes: "garmin:read travel:write" }),
+    );
+    const reader = await exchangeCode(await authorizeClient({ scopes: "garmin:read travel:read" }));
+    await saveGarminTokens(env.GARMIN_KV, GARMIN_KEY, garminTokens());
+    const flight = {
+      originLocation: "New York",
+      originTimezone: "-05:00",
+      originTimestamp: "2026-12-20T18:30:00",
+      destinationLocation: "Paris",
+      destinationTimezone: "+01:00",
+      destinationTimestamp: "2026-12-21T07:30:00",
+    };
+    const trip = { startDate: "2026-12-20", endDate: "2026-12-30", flights: [flight] };
+    const rows = [
+      {
+        ...trip,
+        tripId: 9,
+        flights: [{ ...flight, flightId: 10 }],
+        userId: 55,
+        dailyStatus: { private: "omitted" },
+      },
+    ];
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (pathname.endsWith("/socialProfile")) return Response.json({ profileId: 55 });
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer garmin-access");
+      if (pathname.endsWith("/all")) return Response.json(rows);
+      if (init?.method === "POST") {
+        expect(pathname).toBe("/jetlag-service/jetlag/trip");
+        expect(JSON.parse(String(init.body))).toEqual({ ...trip, userId: 55 });
+        return Response.json({ tripId: 9 });
+      }
+      if (init?.method === "PUT") {
+        expect(pathname).toBe("/jetlag-service/jetlag/trip");
+        expect(JSON.parse(String(init.body))).toEqual({
+          ...trip,
+          tripId: 9,
+          userId: 55,
+          flights: [{ ...flight, flightId: 10, tripId: 9 }],
+        });
+        return new Response(null, { status: 204 });
+      }
+      expect(init?.method).toBe("DELETE");
+      expect(pathname).toBe("/jetlag-service/jetlag/trip/9");
+      return new Response(null, { status: 204 });
+    });
+    const call = async (name: string, args: Record<string, unknown>, token = writer.access_token) =>
+      (await postMcp(token, 1, "tools/call", { name, arguments: args })).body;
+    try {
+      expect(await call("create_jet_lag_trip", trip, reader.access_token)).toHaveProperty("error");
+      expect(upstream).not.toHaveBeenCalled();
+      expect((await call("create_jet_lag_trip", trip)).result.structuredContent).toEqual({
+        data: { tripId: 9 },
+      });
+      expect(
+        (await call("list_jet_lag_trips", {}, reader.access_token)).result.structuredContent,
+      ).toEqual({ data: [{ ...trip, tripId: 9, flights: [{ ...flight, flightId: 10 }] }] });
+      expect(
+        (
+          await call("replace_jet_lag_trip", {
+            ...trip,
+            tripId: 9,
+            flights: [{ ...flight, flightId: 10 }],
+          })
+        ).result.structuredContent,
+      ).toEqual({ data: { tripId: 9 } });
+      expect((await call("delete_jet_lag_trip", { tripId: 9 })).result.structuredContent).toEqual({
+        data: { tripId: 9 },
+      });
+      upstream.mockResolvedValueOnce(Response.json({ unexpected: true }));
+      expect((await call("list_jet_lag_trips", {})).result.isError).toBe(true);
+      upstream
+        .mockResolvedValueOnce(Response.json({ profileId: 55 }))
+        .mockResolvedValueOnce(new Response("private upstream error", { status: 400 }));
+      expect(JSON.stringify((await call("create_jet_lag_trip", trip)).result)).not.toContain(
+        "private upstream error",
+      );
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
   it("keeps health public", async () => {
     const response = await exports.default.fetch(`${BASE_URL}/health`);
     expect(response.status).toBe(200);
@@ -244,7 +328,7 @@ describe("Garmin Cloud MCP worker", () => {
     await expect(resource.json()).resolves.toMatchObject({
       resource: MCP_URL,
       authorization_servers: [BASE_URL],
-      scopes_supported: ["garmin:read"],
+      scopes_supported: ["garmin:read", "travel:read", "travel:write"],
       bearer_methods_supported: ["header"],
       resource_name: "Garmin Cloud MCP",
     });
@@ -257,7 +341,7 @@ describe("Garmin Cloud MCP worker", () => {
       authorization_endpoint: `${BASE_URL}/authorize`,
       token_endpoint: `${BASE_URL}/token`,
       registration_endpoint: `${BASE_URL}/register`,
-      scopes_supported: ["garmin:read", "offline_access"],
+      scopes_supported: ["garmin:read", "offline_access", "travel:read", "travel:write"],
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
@@ -359,7 +443,7 @@ describe("Garmin Cloud MCP worker", () => {
       );
       expect(response.status).toBe(401);
       expect(response.headers.get("www-authenticate")).toBe(
-        `Bearer realm="OAuth", resource_metadata="${BASE_URL}/.well-known/oauth-protected-resource/mcp", scope="garmin:read"`,
+        `Bearer realm="OAuth", resource_metadata="${BASE_URL}/.well-known/oauth-protected-resource/mcp", scope="garmin:read travel:read travel:write"`,
       );
     }
   });
