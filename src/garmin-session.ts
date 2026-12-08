@@ -35,23 +35,20 @@ async function refreshAndPersist(
 }
 
 function mapApiStatus(response: Response): never {
+  const diagnostic = { stage: "API request", httpStatus: response.status } as const;
   if (response.status === 401 || response.status === 403) {
-    throw new GarminSafeError("reauth_required");
+    throw new GarminSafeError("reauth_required", diagnostic);
   }
   if (response.status === 429 || response.status === 1015) {
     const retryAfter = Number(response.headers.get("retry-after") ?? 0);
     throw new GarminSafeError("rate_limited", {
+      ...diagnostic,
       retryAfterSeconds: Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : 3600,
     });
   }
-  if (response.status === 404) throw new GarminSafeError("not_found");
-  if (response.status >= 500) {
-    throw new GarminSafeError("upstream_unavailable", {
-      stage: "API request",
-      httpStatus: response.status,
-    });
-  }
-  throw new GarminSafeError("malformed_response");
+  if (response.status === 404) throw new GarminSafeError("not_found", diagnostic);
+  if (response.status >= 500) throw new GarminSafeError("upstream_unavailable", diagnostic);
+  throw new GarminSafeError("malformed_response", diagnostic);
 }
 
 export async function garminAuthenticatedGet(
@@ -86,8 +83,12 @@ export async function garminAuthenticatedMutation(
     tokens = await refreshAndPersist(env, client, tokens);
   // A failed or interrupted write may already have applied. Leave retries to the caller.
   const response = await client.authenticatedRequest(tokens, path, method, body);
-  if (response.status === 400 || response.status === 409)
-    throw new GarminSafeError("invalid_input");
+  if (response.status === 400 || response.status === 409) {
+    throw new GarminSafeError("invalid_input", {
+      stage: "API request",
+      httpStatus: response.status,
+    });
+  }
   if (!response.ok) mapApiStatus(response);
   return response;
 }

@@ -42,7 +42,13 @@ const SAFE_MESSAGES: Record<GarminErrorCode, string> = {
   invalid_configuration: "Garmin account linking is not configured.",
 };
 
-type GarminDiagnosticStage = "session read" | "token refresh" | "session save" | "API request";
+type GarminDiagnosticStage =
+  | "session read"
+  | "token refresh"
+  | "session save"
+  | "API request"
+  | "profile lookup"
+  | "write response";
 type GarminDiagnosticReason = "fetch failed" | "redirect rejected";
 
 export class GarminSafeError extends Error {
@@ -90,7 +96,7 @@ export async function withGarminDiagnosticStage<T>(
     return await operation();
   } catch (error) {
     const safe = asGarminSafeError(error);
-    if (safe.code !== "upstream_unavailable" || safe.stage) throw safe;
+    if ((safe.code !== "upstream_unavailable" && safe.code !== "timeout") || safe.stage) throw safe;
     throw new GarminSafeError(safe.code, {
       stage,
       reason: safe.reason,
@@ -101,10 +107,15 @@ export async function withGarminDiagnosticStage<T>(
 
 export function garminReadErrorText(error: GarminSafeError): string {
   if (error.code !== "upstream_unavailable" || !error.stage) return error.message;
+  return `${error.message} ${garminErrorDiagnostic(error)}`;
+}
+
+export function garminErrorDiagnostic(error: GarminSafeError, includeCode = false): string {
   const status = error.httpStatus;
   const http =
     status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
       ? `HTTP ${status}`
       : undefined;
-  return `${error.message} (${[error.stage, error.reason, http].filter(Boolean).join(", ")})`;
+  const details = [error.stage, includeCode && error.code, error.reason, http].filter(Boolean);
+  return details.length ? `(${details.join(", ")})` : "";
 }

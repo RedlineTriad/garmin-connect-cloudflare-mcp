@@ -302,14 +302,57 @@ describe("Garmin Cloud MCP worker", () => {
       expect((await call("delete_jet_lag_trip", { tripId: 9 })).result.structuredContent).toEqual({
         data: { tripId: 9 },
       });
-      upstream.mockResolvedValueOnce(Response.json({ unexpected: true }));
+      upstream.mockImplementationOnce(async () => Response.json({ unexpected: true }));
       expect((await call("list_jet_lag_trips", {})).result.isError).toBe(true);
       upstream
-        .mockResolvedValueOnce(Response.json({ profileId: 55 }))
+        .mockImplementationOnce(async () => Response.json({ profileId: 55 }))
         .mockResolvedValueOnce(new Response("private upstream error", { status: 400 }));
-      expect(JSON.stringify((await call("create_jet_lag_trip", trip)).result)).not.toContain(
-        "private upstream error",
+      expect((await call("create_jet_lag_trip", trip)).result).toMatchObject({
+        isError: true,
+        content: [
+          {
+            text: "Garmin rejected the trip. Check its dates and flights, and list trips to check for an overlap. (API request, invalid_input, HTTP 400)",
+          },
+        ],
+      });
+
+      const callsBeforeProfileFailure = upstream.mock.calls.length;
+      upstream.mockImplementationOnce(async () =>
+        Response.json({ displayName: "private profile" }),
       );
+      expect((await call("create_jet_lag_trip", trip)).result).toMatchObject({
+        isError: true,
+        content: [
+          {
+            text: "Garmin profile lookup failed before sending the trip change. Garmin returned an unexpected response. (profile lookup, malformed_response, HTTP 200)",
+          },
+        ],
+      });
+      expect(upstream).toHaveBeenCalledTimes(callsBeforeProfileFailure + 1);
+
+      upstream
+        .mockImplementationOnce(async () => Response.json({ profileId: 55 }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      expect((await call("create_jet_lag_trip", trip)).result).toMatchObject({
+        isError: true,
+        content: [
+          {
+            text: "Garmin did not confirm the change. List Jet Lag Adviser trips before retrying. (write response, malformed_response, HTTP 204)",
+          },
+        ],
+      });
+
+      upstream
+        .mockImplementationOnce(async () => Response.json({ profileId: 55 }))
+        .mockResolvedValueOnce(new Response("private upstream error", { status: 412 }));
+      expect((await call("create_jet_lag_trip", trip)).result).toMatchObject({
+        isError: true,
+        content: [
+          {
+            text: "Garmin did not confirm the change. List Jet Lag Adviser trips before retrying. (API request, malformed_response, HTTP 412)",
+          },
+        ],
+      });
     } finally {
       upstream.mockRestore();
     }
