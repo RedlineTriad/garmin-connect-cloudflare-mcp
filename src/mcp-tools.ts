@@ -1,6 +1,7 @@
-import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
+import { registerCourseTools } from "./courses";
 import {
   fetchActivities,
   fetchActivity,
@@ -27,13 +28,13 @@ import {
   trainingStatusOutputSchema,
   vo2MaxOutputSchema,
 } from "./garmin-contracts";
-import { asGarminSafeError, garminReadErrorText, GarminSafeError } from "./garmin-errors";
 import type { GarminSessionEnv } from "./garmin-session";
+import { safeCall } from "./garmin-tool-result";
+import { registerGearTools } from "./gear";
 import { registerJetLagTools } from "./jet-lag";
 
 const SERVER_NAME = "garmin-cloud-mcp";
 const SERVER_VERSION = "0.1.0";
-const MAX_TOOL_RESPONSE_BYTES = 64 * 1_024;
 
 export const SERVER_INSTRUCTIONS =
   "Link the owner's Garmin account at /garmin before calling tools. Dates are ISO YYYY-MM-DD local calendar dates in the owner's Garmin timezone. Use get_training_readiness for recovery score and factors, get_training_status for training load and status, get_hrv for overnight variability and baseline, and get_vo2_max for aerobic-capacity estimates. Use get_daily_health for daytime wellness, get_sleep for sleep, list_activities for recent summaries, and get_activity for one activity. Garmin data comes from unofficial private endpoints and may be incomplete or change without notice. Garmin fitness and wellness tools are read-only; bulky GPS, chart, and sample arrays are omitted.";
@@ -44,54 +45,6 @@ const annotations = {
   idempotentHint: true,
   openWorldHint: true,
 } as const;
-
-function errorText(error: GarminSafeError): string {
-  switch (error.code) {
-    case "not_linked":
-      return "No Garmin account is linked. Open /garmin, sign in as the owner, and link the account.";
-    case "authentication_failed":
-    case "reauth_required":
-      return "Garmin authorization is no longer valid. Open /garmin and relink the account.";
-    case "rate_limited":
-      return `Garmin is rate limiting requests. Try again after ${error.retryAfterSeconds ?? 3600} seconds.`;
-    case "invalid_input":
-      return "The tool input is invalid. Check the activity ID, date, offset, and page-size constraints.";
-    case "not_found":
-      return "Garmin could not find the requested activity or date.";
-    case "malformed_response":
-      return "Garmin returned an unexpected response. Try again later; relink at /garmin if it persists.";
-    case "timeout":
-      return "Garmin did not respond in time. Try again later.";
-    case "response_too_large":
-      return "The normalized Garmin response exceeded the safe output limit. For activities, request a smaller page; for a single-date tool, try another date or a more concise tool.";
-    default:
-      return garminReadErrorText(error);
-  }
-}
-
-function successfulResult(data: unknown): CallToolResult {
-  const structuredContent = { data };
-  const text = JSON.stringify(data, null, 2);
-  const result = {
-    content: [{ type: "text" as const, text }],
-    structuredContent,
-  };
-  const bytes = new TextEncoder().encode(JSON.stringify(result)).byteLength;
-  if (bytes > MAX_TOOL_RESPONSE_BYTES) throw new GarminSafeError("response_too_large");
-  return result;
-}
-
-async function safeCall(operation: () => Promise<unknown>): Promise<CallToolResult> {
-  try {
-    return successfulResult(await operation());
-  } catch (error) {
-    const safe = asGarminSafeError(error);
-    return {
-      isError: true,
-      content: [{ type: "text", text: errorText(safe) }],
-    };
-  }
-}
 
 export function createGarminMcpServer(env: GarminSessionEnv, scopes: string[] = []): McpServer {
   const server = new McpServer(
@@ -227,5 +180,7 @@ export function createGarminMcpServer(env: GarminSessionEnv, scopes: string[] = 
   );
 
   registerJetLagTools(server, env, scopes);
+  registerGearTools(server, env, scopes);
+  registerCourseTools(server, env, scopes);
   return server;
 }

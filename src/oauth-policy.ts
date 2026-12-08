@@ -5,6 +5,10 @@ export const SUPPORTED_SCOPES = [
   OFFLINE_ACCESS_SCOPE,
   "travel:read",
   "travel:write",
+  "gear:read",
+  "gear:write",
+  "courses:read",
+  "courses:write",
 ] as const;
 
 const supportedScopeSet = new Set<string>(SUPPORTED_SCOPES);

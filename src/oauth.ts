@@ -177,7 +177,7 @@ export function createAuthorizedWorker(
     clientRegistrationEndpoint: "/register",
     scopesSupported: [...SUPPORTED_SCOPES],
     resourceMetadata: {
-      scopes_supported: [REQUIRED_MCP_SCOPE, "travel:read", "travel:write"],
+      scopes_supported: SUPPORTED_SCOPES.filter((scope) => scope !== OFFLINE_ACCESS_SCOPE),
       resource_name: "Garmin Cloud MCP",
     },
     clientIdMetadataDocumentEnabled: true,

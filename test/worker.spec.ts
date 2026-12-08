@@ -425,6 +425,156 @@ describe("Garmin Cloud MCP worker", () => {
     }
   });
 
+  it("reads equipment and changes activity assignments only with gear write scope", async () => {
+    const reader = await exchangeCode(
+      await authorizeClient({ scopes: "garmin:read gear:read courses:write" }),
+    );
+    const writer = await exchangeCode(await authorizeClient({ scopes: "garmin:read gear:write" }));
+    await saveGarminTokens(env.GARMIN_KV, GARMIN_KEY, garminTokens());
+    const gearUuid = "12345678-abcd-1234-abcd-123456789012";
+    const compactUuid = gearUuid.replaceAll("-", "");
+    const item = { uuid: gearUuid, name: "Test shoes", gearType: "SHOES" };
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      expect(url.origin).toBe("https://connectapi.garmin.com");
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer garmin-access");
+      if (url.pathname.endsWith("/list")) {
+        expect(url.search).toBe("?start=2&limit=4");
+        return Response.json([{ ...item, internal: "omitted" }]);
+      }
+      if (url.pathname === `/gear-service/gear/v2/${gearUuid}`) return Response.json(item);
+      if (url.pathname === "/gear-service/activity/v2/42") return Response.json([item]);
+      expect(init?.method).toBe("PUT");
+      expect(init?.body).toBeUndefined();
+      expect(url.pathname).toMatch(
+        new RegExp(`^/gear-service/gear/(link|unlink)/${compactUuid}/activity/42$`),
+      );
+      return new Response(null, { status: 204 });
+    });
+    const call = async (name: string, args: object, token = reader.access_token) =>
+      (await postMcp(token, 1, "tools/call", { name, arguments: args })).body;
+    const assignment = { gearUuid, activityId: "42" };
+    try {
+      expect(await call("assign_activity_gear", assignment)).toHaveProperty("error");
+      expect(
+        await call(
+          "assign_activity_gear",
+          { ...assignment, gearUuid: "../invalid" },
+          writer.access_token,
+        ),
+      ).toHaveProperty("result.isError", true);
+      expect(upstream).not.toHaveBeenCalled();
+      expect((await call("list_gear", { start: 2, limit: 4 })).result.structuredContent).toEqual({
+        data: [item],
+      });
+      expect((await call("get_gear", { gearUuid })).result.structuredContent).toEqual({
+        data: item,
+      });
+      expect(
+        (await call("get_activity_gear", { activityId: "42" })).result.structuredContent,
+      ).toEqual({ data: [item] });
+      expect(
+        (await call("assign_activity_gear", assignment, writer.access_token)).result
+          .structuredContent,
+      ).toEqual({ data: { ...assignment, assigned: true } });
+      expect(
+        (await call("unassign_activity_gear", assignment, writer.access_token)).result
+          .structuredContent,
+      ).toEqual({ data: { ...assignment, assigned: false } });
+      const paths = upstream.mock.calls.slice(-2).map(([input]) => new URL(String(input)).pathname);
+      expect(paths).toEqual(
+        ["link", "unlink"].map(
+          (action) => `/gear-service/gear/${action}/${compactUuid}/activity/42`,
+        ),
+      );
+      upstream.mockResolvedValueOnce(new Response("private upstream text", { status: 404 }));
+      const missing = (await call("get_gear", { gearUuid })).result;
+      expect(missing.isError).toBe(true);
+      expect(JSON.stringify(missing)).not.toContain("private upstream text");
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
+  it("lists, reads and saves private Garmin courses through scoped MCP tools", async () => {
+    const reader = await exchangeCode(
+      await authorizeClient({ scopes: "garmin:read courses:read gear:write" }),
+    );
+    const writer = await exchangeCode(
+      await authorizeClient({ scopes: "garmin:read offline_access courses:write" }),
+    );
+    expect(writer.refresh_token).toEqual(expect.any(String));
+    await saveGarminTokens(env.GARMIN_KV, GARMIN_KEY, garminTokens());
+    const points = [
+      { latitude: 40.12, longitude: -74.25 },
+      { latitude: 40.124, longitude: -74.252 },
+    ];
+    const geoPoints = points.map((point) => ({
+      ...point,
+      elevation: null,
+      distance: null,
+      timestamp: null,
+    }));
+    const saved = { courseId: 8, courseName: "Test course", distanceMeter: 500, rulePK: 2 };
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/web-gateway/course/owner/")
+        return Response.json({ coursesForUser: [saved] });
+      if (pathname === "/course-service/course/8")
+        return Response.json({ ...saved, geoPoints, metadata: "omitted" });
+      if (pathname === "/activity-service/activity/activityTypes") {
+        return Response.json([{ typeId: 1, typeKey: "running", parentTypeId: 17, internal: true }]);
+      }
+      expect(pathname).toBe("/course-service/course");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        activityTypePk: 1,
+        geoPoints,
+        startPoint: geoPoints[0],
+        coordinateSystem: "WGS84",
+        courseName: "Test course",
+        rulePK: 2,
+        sourceTypeId: 3,
+        courseLines: [],
+        coursePoints: [],
+      });
+      return Response.json({ ...saved, geoPoints }, { status: 201 });
+    });
+    const call = async (name: string, args: object, token = reader.access_token) =>
+      (await postMcp(token, 1, "tools/call", { name, arguments: args })).body;
+    try {
+      const patch = { name: "Test course", points };
+      expect(await call("create_course", patch)).toHaveProperty("error");
+      const badInput = await call(
+        "create_course",
+        { ...patch, points: [{ latitude: 91, longitude: 0 }, points[1]] },
+        writer.access_token,
+      );
+      expect(badInput).toHaveProperty("result.isError", true);
+      expect(upstream).not.toHaveBeenCalled();
+      expect((await call("list_courses", {})).result.structuredContent).toEqual({
+        data: { courses: [saved], total: 1 },
+      });
+      expect(
+        (await call("get_course", { courseId: "8", start: 1, limit: 1 })).result.structuredContent,
+      ).toEqual({ data: { ...saved, pointCount: 2, points: [{ ...points[1], elevation: null }] } });
+      expect(
+        (await call("create_course", patch, writer.access_token)).result.structuredContent,
+      ).toEqual({ data: saved });
+      expect((await call("list_course_activity_types", {})).result.structuredContent).toEqual({
+        data: [{ typeId: 1, typeKey: "running", parentTypeId: 17 }],
+      });
+      upstream.mockResolvedValueOnce(new Response(null, { status: 204 }));
+      expect((await call("create_course", patch, writer.access_token)).result).toMatchObject({
+        isError: true,
+        content: [{ text: "Garmin did not confirm the save. List courses before retrying." }],
+      });
+      expect(upstream).toHaveBeenCalledTimes(5);
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
   it("publishes protected-resource and authorization-server metadata with CIMD", async () => {
     const resource = await exports.default.fetch(
       `${BASE_URL}/.well-known/oauth-protected-resource/mcp`,
@@ -432,7 +582,15 @@ describe("Garmin Cloud MCP worker", () => {
     await expect(resource.json()).resolves.toMatchObject({
       resource: MCP_URL,
       authorization_servers: [BASE_URL],
-      scopes_supported: ["garmin:read", "travel:read", "travel:write"],
+      scopes_supported: [
+        "garmin:read",
+        "travel:read",
+        "travel:write",
+        "gear:read",
+        "gear:write",
+        "courses:read",
+        "courses:write",
+      ],
       bearer_methods_supported: ["header"],
       resource_name: "Garmin Cloud MCP",
     });
@@ -445,7 +603,16 @@ describe("Garmin Cloud MCP worker", () => {
       authorization_endpoint: `${BASE_URL}/authorize`,
       token_endpoint: `${BASE_URL}/token`,
       registration_endpoint: `${BASE_URL}/register`,
-      scopes_supported: ["garmin:read", "offline_access", "travel:read", "travel:write"],
+      scopes_supported: [
+        "garmin:read",
+        "offline_access",
+        "travel:read",
+        "travel:write",
+        "gear:read",
+        "gear:write",
+        "courses:read",
+        "courses:write",
+      ],
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
@@ -547,7 +714,7 @@ describe("Garmin Cloud MCP worker", () => {
       );
       expect(response.status).toBe(401);
       expect(response.headers.get("www-authenticate")).toBe(
-        `Bearer realm="OAuth", resource_metadata="${BASE_URL}/.well-known/oauth-protected-resource/mcp", scope="garmin:read travel:read travel:write"`,
+        `Bearer realm="OAuth", resource_metadata="${BASE_URL}/.well-known/oauth-protected-resource/mcp", scope="garmin:read travel:read travel:write gear:read gear:write courses:read courses:write"`,
       );
     }
   });
