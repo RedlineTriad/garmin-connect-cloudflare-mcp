@@ -355,9 +355,10 @@ export class GarminConnectClient {
         throw new GarminSafeError("rate_limited", {
           retryAfterSeconds: Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : 3600,
           rateLimitSource: "upstream",
+          httpStatus: response.status,
         });
       }
-      if (response.status === 408) throw new GarminSafeError("timeout");
+      if (response.status === 408) throw new GarminSafeError("timeout", { httpStatus: 408 });
       if (response.status >= 500) {
         throw new GarminSafeError("upstream_unavailable", { httpStatus: response.status });
       }

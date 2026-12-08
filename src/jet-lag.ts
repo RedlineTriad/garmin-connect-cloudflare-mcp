@@ -3,7 +3,12 @@ import { z } from "zod";
 
 import { boundedJson } from "./garmin-api";
 import { localDateSchema } from "./garmin-contracts";
-import { asGarminSafeError, garminReadErrorText, GarminSafeError } from "./garmin-errors";
+import {
+  asGarminSafeError,
+  garminErrorDiagnostic,
+  garminReadErrorText,
+  GarminSafeError,
+} from "./garmin-errors";
 import {
   garminAuthenticatedGet,
   garminAuthenticatedMutation,
@@ -46,6 +51,39 @@ const nativeTrip = z.object({
   flights: flight.extend({ flightId: id.optional() }).array().max(64),
 });
 
+async function parseWriteJson<T>(
+  response: Response,
+  schema: z.ZodType<T>,
+  stage: "profile lookup" | "write response",
+): Promise<T> {
+  try {
+    const parsed = schema.safeParse(await boundedJson(response));
+    if (parsed.success) return parsed.data;
+  } catch {
+    // Keep only the status when Garmin returns an unreadable response.
+  }
+  throw new GarminSafeError("malformed_response", { stage, httpStatus: response.status });
+}
+
+function tripErrorText(error: GarminSafeError, mutation: boolean): string {
+  if (error.stage === "profile lookup") {
+    return `Garmin profile lookup failed before sending the trip change. ${error.message}`;
+  }
+  if (error.code === "invalid_input") {
+    return "Garmin rejected the trip. Check its dates and flights, and list trips to check for an overlap.";
+  }
+  const unclearWrite = [
+    "timeout",
+    "upstream_unavailable",
+    "malformed_response",
+    "response_too_large",
+  ];
+  if (mutation && unclearWrite.includes(error.code)) {
+    return "Garmin did not confirm the change. List Jet Lag Adviser trips before retrying.";
+  }
+  return garminReadErrorText(error);
+}
+
 const result = async (operation: () => Promise<unknown>, mutation = false) => {
   try {
     const data = await operation();
@@ -55,20 +93,12 @@ const result = async (operation: () => Promise<unknown>, mutation = false) => {
     return { content: [{ type: "text" as const, text }], structuredContent: { data } };
   } catch (error) {
     const safe = asGarminSafeError(error);
-    const { code } = safe;
-    const text =
-      code === "invalid_input"
-        ? "Garmin rejected the trip. Check its dates and flights, and list trips to check for an overlap."
-        : mutation &&
-            [
-              "timeout",
-              "upstream_unavailable",
-              "malformed_response",
-              "response_too_large",
-            ].includes(code)
-          ? "Garmin did not confirm the change. List Jet Lag Adviser trips before retrying."
-          : garminReadErrorText(safe);
-    return { isError: true, content: [{ type: "text" as const, text }] };
+    const text = tripErrorText(safe, mutation);
+    const diagnostic = mutation ? garminErrorDiagnostic(safe, true) : "";
+    return {
+      isError: true,
+      content: [{ type: "text" as const, text: diagnostic ? `${text} ${diagnostic}` : text }],
+    };
   }
 };
 export function registerJetLagTools(server: McpServer, env: GarminSessionEnv, scopes: string[]) {
@@ -82,12 +112,18 @@ export function registerJetLagTools(server: McpServer, env: GarminSessionEnv, sc
   };
   const change = { ...read, readOnlyHint: false, destructiveHint: true };
   async function userId() {
-    const profile = await boundedJson(
-      await garminAuthenticatedGet(env, "/userprofile-service/socialProfile"),
+    const response = await garminAuthenticatedGet(env, "/userprofile-service/socialProfile").catch(
+      (error: unknown) => {
+        const safe = asGarminSafeError(error);
+        throw new GarminSafeError(safe.code, {
+          stage: "profile lookup",
+          reason: safe.reason,
+          httpStatus: safe.httpStatus,
+        });
+      },
     );
-    const parsed = z.object({ profileId: id }).safeParse(profile);
-    if (!parsed.success) throw new GarminSafeError("malformed_response");
-    return parsed.data.profileId;
+    const profile = await parseWriteJson(response, z.object({ profileId: id }), "profile lookup");
+    return profile.profileId;
   }
   server.registerTool(
     "list_jet_lag_trips",
@@ -121,9 +157,7 @@ export function registerJetLagTools(server: McpServer, env: GarminSessionEnv, sc
           ...trip,
           userId: await userId(),
         });
-        const parsed = z.object({ tripId: id }).safeParse(await boundedJson(response));
-        if (!parsed.success) throw new GarminSafeError("malformed_response");
-        return parsed.data;
+        return parseWriteJson(response, z.object({ tripId: id }), "write response");
       }, true),
   );
   server.registerTool(
