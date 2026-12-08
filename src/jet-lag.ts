@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { boundedJson } from "./garmin-api";
 import { localDateSchema } from "./garmin-contracts";
-import { asGarminSafeError, GarminSafeError } from "./garmin-errors";
+import { asGarminSafeError, garminReadErrorText, GarminSafeError } from "./garmin-errors";
 import {
   garminAuthenticatedGet,
   garminAuthenticatedMutation,
@@ -54,7 +54,8 @@ const result = async (operation: () => Promise<unknown>, mutation = false) => {
       throw new GarminSafeError("response_too_large");
     return { content: [{ type: "text" as const, text }], structuredContent: { data } };
   } catch (error) {
-    const { code, message } = asGarminSafeError(error);
+    const safe = asGarminSafeError(error);
+    const { code } = safe;
     const text =
       code === "invalid_input"
         ? "Garmin rejected the trip. Check its dates and flights, and list trips to check for an overlap."
@@ -66,7 +67,7 @@ const result = async (operation: () => Promise<unknown>, mutation = false) => {
               "response_too_large",
             ].includes(code)
           ? "Garmin did not confirm the change. List Jet Lag Adviser trips before retrying."
-          : message;
+          : garminReadErrorText(safe);
     return { isError: true, content: [{ type: "text" as const, text }] };
   }
 };

@@ -3,7 +3,7 @@
  * the MIT-licensed garth and garmin-connect projects. See NOTICE.md.
  */
 import { readBoundedResponseBytes } from "./bounded-response";
-import { GarminSafeError } from "./garmin-errors";
+import { GarminSafeError, withGarminDiagnosticStage } from "./garmin-errors";
 import type {
   GarminMfaContinuation,
   GarminOAuth1Token,
@@ -358,12 +358,14 @@ export class GarminConnectClient {
         });
       }
       if (response.status === 408) throw new GarminSafeError("timeout");
-      if (response.status >= 500) throw new GarminSafeError("upstream_unavailable");
+      if (response.status >= 500) {
+        throw new GarminSafeError("upstream_unavailable", { httpStatus: response.status });
+      }
       return response;
     } catch (error) {
       if (error instanceof GarminSafeError) throw error;
       if (controller.signal.aborted) throw new GarminSafeError("timeout");
-      throw new GarminSafeError("upstream_unavailable");
+      throw new GarminSafeError("upstream_unavailable", { reason: "fetch failed" });
     } finally {
       clearTimeout(timeout);
     }
@@ -589,7 +591,7 @@ export class GarminConnectClient {
       if (response.status === 400 || response.status === 401 || response.status === 403) {
         throw new GarminSafeError("reauth_required");
       }
-      throw new GarminSafeError("upstream_unavailable");
+      throw new GarminSafeError("upstream_unavailable", { httpStatus: response.status });
     }
     let value: unknown;
     try {
@@ -730,11 +732,21 @@ export class GarminConnectClient {
       accept: "application/json",
       ...(body ? { "content-type": "application/json" } : {}),
     };
-    return this.request(url, {
-      method,
-      ...(body ? { body: JSON.stringify(body) } : {}),
-      headers: record.diClientId ? nativeHeaders(headers) : headers,
-      redirect: "error",
+    return withGarminDiagnosticStage("API request", async () => {
+      const response = await this.request(url, {
+        method,
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        headers: record.diClientId ? nativeHeaders(headers) : headers,
+        redirect: "manual",
+      });
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new GarminSafeError("upstream_unavailable", {
+          reason: "redirect rejected",
+          httpStatus: response.status,
+        });
+      }
+      return response;
     });
   }
 }
