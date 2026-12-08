@@ -290,7 +290,22 @@ roots and invalid dates, verifies strict normalized allowlists and explicit null
 snapshots, and excludes raw HRV samples and device/profile identifiers.
 
 After deployment, open `https://YOUR_WORKER_HOST/garmin` and link the Garmin account before using
-the tools. If Garmin authorization expires, use the same page to unlink/relink. For code updates,
-run all checks, push `main`, wait for GitHub Actions, then run `pnpm wrangler deploy`. For encryption
-key rotation, retain the previous key until the existing record is deliberately discarded and the
+the tools. If Garmin authorization expires, use the same page to unlink/relink. For encryption key
+rotation, retain the previous key until the existing record is deliberately discarded and the
 account is linked again; changing the key alone makes the current record unreadable.
+
+## Production releases
+
+GitHub Actions validates each push to `main` and deploys the latest passing commit to
+`garmin-cloud-mcp`. Production releases run one at a time. The job tags the Worker version with
+the commit SHA, checks that the new version serves all traffic, and probes health and OAuth metadata.
+
+For initial setup, add a dedicated `CLOUDFLARE_API_TOKEN` Actions secret to the GitHub environment
+named `production`. Restrict the environment's deployment branches to `main`. The token needs
+Cloudflare Account → Workers Scripts → Edit on the account that owns the Worker. Keep automatic
+deployments free of required manual reviewers. After setting the secret, select **Re-run all jobs**
+on the latest `main` CI run to deploy the current commit.
+
+To roll back persistently, revert the faulty change on `main`. For an immediate rollback, promote
+the previous version from the Worker's Cloudflare Deployments tab, then merge the revert. Check
+that no production job is active before promoting a version manually.
