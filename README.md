@@ -1,8 +1,14 @@
 # Garmin Cloud MCP
 
-Connect an MCP client to one Garmin Connect account through a Cloudflare Worker. Read activities,
-health and training data, or opt into managing Jet Lag Adviser trips, gear assignments, and private
-courses. The Worker uses unofficial Garmin endpoints.
+Access Garmin Connect from a remote MCP client without keeping a server running on your computer.
+Cloudflare Workers handles hosting and HTTPS, and the Worker uses OAuth to grant each client only
+the scopes you approve. Read activities, health, and training data, or opt into tools for Jet Lag
+Adviser trips, gear assignments, and private courses. The integration uses unofficial Garmin
+endpoints.
+
+A local stdio server suits a client on the same computer and needs no public endpoint. A
+self-hosted remote MCP gives you more control over hosting, TLS, and authentication, along with
+the work of operating them.
 
 ## Connect
 
